@@ -52,10 +52,8 @@ class ActivoOperadorService:
 
         asignaciones = (
             ActivoOperador.query
-            .filter(
-                ActivoOperador.activo == True
-            )
             .order_by(
+                ActivoOperador.activo.desc(),
                 ActivoOperador.fecha_asignacion.desc()
             )
             .all()
@@ -530,7 +528,7 @@ class ActivoOperadorService:
         return asignacion
 
     # ==================================================
-    # DESACTIVAR
+    # ELIMINAR DEFINITIVAMENTE
     # ==================================================
 
     @staticmethod
@@ -541,9 +539,97 @@ class ActivoOperadorService:
         if not asignacion:
             raise Exception("Asignación no encontrada.")
 
-        asignacion.activo = False
-        asignacion.fecha_fin = datetime.now(ZoneInfo("America/Bogota"))
+        data = asignacion.to_dict()
+        db.session.delete(asignacion)
+        db.session.commit()
 
+        return data
+
+    # ==================================================
+    # CAMBIAR ESTADO (ACTIVAR / DESACTIVAR)
+    # ==================================================
+
+    @staticmethod
+    def cambiar_estado(id, activo):
+
+        asignacion = ActivoOperador.query.get(id)
+
+        if not asignacion:
+            raise Exception("Asignación no encontrada.")
+
+        activo = bool(activo)
+
+        if asignacion.activo == activo:
+            return asignacion
+
+        # --------------------------------------------
+        # DESACTIVAR
+        # --------------------------------------------
+        if not activo:
+            asignacion.activo = False
+            asignacion.fecha_fin = datetime.now(ZoneInfo("America/Bogota"))
+            db.session.commit()
+            return asignacion
+
+        # --------------------------------------------
+        # ACTIVAR - validar reglas de negocio
+        # --------------------------------------------
+        usuario = Usuario.query.get(asignacion.usuario_id)
+
+        if not usuario:
+            raise Exception("El usuario seleccionado no existe.")
+
+        es_admin = _es_administrador(usuario)
+
+        duplicado = ActivoOperador.query.filter(
+            ActivoOperador.usuario_id == asignacion.usuario_id,
+            ActivoOperador.vehiculo_id == asignacion.vehiculo_id,
+            ActivoOperador.maquinaria_id == asignacion.maquinaria_id,
+            ActivoOperador.activo == True,
+            ActivoOperador.id != id
+        ).first()
+
+        if duplicado:
+            raise Exception("Ese activo ya está asignado a este usuario.")
+
+        if not es_admin:
+            existe = ActivoOperador.query.filter(
+                ActivoOperador.usuario_id == asignacion.usuario_id,
+                ActivoOperador.activo == True,
+                ActivoOperador.id != id
+            ).first()
+
+            if existe:
+                raise Exception("El operador ya tiene un activo asignado.")
+
+        if asignacion.vehiculo_id:
+            ocupado = ActivoOperador.query.filter(
+                ActivoOperador.vehiculo_id == asignacion.vehiculo_id,
+                ActivoOperador.activo == True,
+                ActivoOperador.id != id
+            ).first()
+
+            if ocupado and (
+                not es_admin
+                or not _es_administrador(ocupado.usuario)
+            ):
+                raise Exception("Ese vehículo ya está asignado.")
+
+        if asignacion.maquinaria_id:
+            ocupado = ActivoOperador.query.filter(
+                ActivoOperador.maquinaria_id == asignacion.maquinaria_id,
+                ActivoOperador.activo == True,
+                ActivoOperador.id != id
+            ).first()
+
+            if ocupado and (
+                not es_admin
+                or not _es_administrador(ocupado.usuario)
+            ):
+                raise Exception("Esa maquinaria ya está asignada.")
+
+        asignacion.activo = True
+        asignacion.fecha_fin = None
         db.session.commit()
 
         return asignacion

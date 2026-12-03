@@ -240,7 +240,7 @@ def crear_tanqueo(
         )
 
     # --------------------------------------------------------
-    # ACTIVO ASIGNADO
+    # ACTIVO ASIGNADO / PERMITIDO
     # --------------------------------------------------------
     if not vehiculo_id and not maquinaria_id:
         raise ValueError(
@@ -252,16 +252,28 @@ def crear_tanqueo(
             "Seleccione un solo activo"
         )
 
-    asignacion = validar_activo_operador(
-        usuario_id,
-        vehiculo_id=vehiculo_id,
-        maquinaria_id=maquinaria_id
-    )
+    es_admin = validar_rol_admin(usuario)
 
-    if not asignacion:
-        raise ValueError(
-            "El activo seleccionado no está asignado a este operador"
+    if es_admin:
+        if vehiculo_id:
+            vehiculo = Vehiculo.query.filter_by(id=vehiculo_id, activo=True).first()
+            if not vehiculo:
+                raise ValueError("El vehículo seleccionado no existe o no está activo")
+        if maquinaria_id:
+            maquinaria = Maquinaria.query.filter_by(id=maquinaria_id, activo=True).first()
+            if not maquinaria:
+                raise ValueError("La maquinaria seleccionada no existe o no está activa")
+    else:
+        asignacion = validar_activo_operador(
+            usuario_id,
+            vehiculo_id=vehiculo_id,
+            maquinaria_id=maquinaria_id
         )
+
+        if not asignacion:
+            raise ValueError(
+                "El activo seleccionado no está asignado a este operador"
+            )
 
     # --------------------------------------------------------
     # VALORES
@@ -374,6 +386,59 @@ def crear_tanqueo(
         raise
 
     return tanqueo
+
+
+# ============================================================
+# ACTIVOS DISPONIBLES PARA TANQUEO
+# ============================================================
+
+def obtener_activos_disponibles(usuario):
+    """
+    Operadores: solo activos asignados.
+    Administradores: todos los vehículos y maquinarias activos.
+    """
+    if validar_rol_admin(usuario):
+        vehiculos = (
+            Vehiculo.query
+            .filter(Vehiculo.activo == True)
+            .order_by(Vehiculo.placa.asc())
+            .all()
+        )
+        maquinarias = (
+            Maquinaria.query
+            .filter(Maquinaria.activo == True)
+            .order_by(Maquinaria.codigo.asc())
+            .all()
+        )
+
+        return {
+            "vehiculos": [
+                {
+                    "id": v.id,
+                    "placa": v.placa,
+                    "tipo": v.tipo_vehiculo.nombre if v.tipo_vehiculo else None,
+                    "marca": v.marca,
+                    "modelo": v.modelo,
+                    "km_actual": float(v.km_actual) if v.km_actual is not None else None,
+                    "estado": v.estado,
+                }
+                for v in vehiculos
+            ],
+            "maquinarias": [
+                {
+                    "id": m.id,
+                    "codigo": m.codigo,
+                    "tipo": m.tipo_maquinaria.nombre if m.tipo_maquinaria else None,
+                    "marca": m.marca,
+                    "modelo": m.modelo,
+                    "horometro_actual": float(m.horometro_actual) if m.horometro_actual is not None else None,
+                    "estado": m.estado,
+                }
+                for m in maquinarias
+            ],
+        }
+
+    return obtener_activos_operador(usuario.id)
 
 
 # ============================================================

@@ -9,7 +9,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from services.tanqueo_service import (
     obtener_usuario,
     validar_rol_admin,
-    obtener_activos_operador,
+    obtener_activos_disponibles,
     crear_tanqueo,
     obtener_tanqueos_operador,
     obtener_tanqueos_admin,
@@ -60,7 +60,7 @@ def mis_activos():
 
     try:
         return jsonify(
-            obtener_activos_operador(usuario.id)
+            obtener_activos_disponibles(usuario)
         ), 200
 
     except Exception as e:
