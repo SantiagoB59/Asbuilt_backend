@@ -285,8 +285,17 @@ def completar(id):
     # IMPORTANTE:
     # NO modificar horas_base
     #
-    # horas_base sigue siendo la hora
-    # desde la cual nació el plan.
+    # horas_base sigue siendo la hora desde la cual nacio el plan.
+
+    # CORRECTIVO: no vuelve a pedirse
+    es_correctivo = (
+        (mpi.plan_item and mpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+        or codigo_tipo_mantenimiento(
+            mpi.plan_item.tipo_mantenimiento if mpi.plan_item else None
+        ) == 'CR'
+    )
+    if es_correctivo:
+        mpi.activo = False
 
     db.session.commit()
 

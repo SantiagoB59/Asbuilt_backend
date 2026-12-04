@@ -2,7 +2,7 @@
 # APP PRINCIPAL
 # ==============================
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, send_from_directory, request, g
 from flask_cors import CORS
 import os
 
@@ -34,6 +34,7 @@ from routes.usuario_documento_routes import (usuario_documento_bp)
 from routes.analitica import analitica_bp
 from routes.control_diario import control_diario_bp
 from routes.tanqueos import tanqueos_bp
+from routes.auditoria import auditoria_bp
 # 🔥 sockets
 from sockets.socket_handler import socketio, iniciar_worker
 
@@ -110,6 +111,7 @@ def create_app():
     app.register_blueprint(analitica_bp)
     app.register_blueprint(control_diario_bp, url_prefix="/api/control-diario")
     app.register_blueprint(tanqueos_bp, url_prefix="/api/tanqueos")
+    app.register_blueprint(auditoria_bp, url_prefix="/api/auditoria")
     # ==============================
     # SERVIR IMÁGENES
     # ==============================

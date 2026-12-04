@@ -4,7 +4,8 @@ from models import (
     Vehiculo,
     VehiculoPlanItem,
     PlanItem,
-    Mantenimiento
+    Mantenimiento,
+    codigo_tipo_mantenimiento
 )
 
 from datetime import date
@@ -215,6 +216,16 @@ def completar(id):
 
     if vpi.tipo_control == 'DIAS':
         vpi.ultima_fecha = date.today()
+
+    # CORRECTIVO: no vuelve a pedirse
+    es_correctivo = (
+        (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+        or codigo_tipo_mantenimiento(
+            vpi.plan_item.tipo_mantenimiento if vpi.plan_item else None
+        ) == 'CR'
+    )
+    if es_correctivo:
+        vpi.activo = False
 
     db.session.commit()
 

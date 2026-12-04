@@ -3992,3 +3992,57 @@ class Tanqueo(db.Model):
                 else None
             )
         }
+
+
+# ==========================
+# AUDITORIA / MOVIMIENTOS
+# ==========================
+class AuditoriaMovimiento(db.Model):
+    __tablename__ = 'auditoria_movimientos'
+
+    id = db.Column(db.Integer, primary_key=True)
+    fecha = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=True, index=True)
+    usuario_nombre = db.Column(db.String(150))
+    usuario_username = db.Column(db.String(80))
+    rol = db.Column(db.String(80))
+
+    accion = db.Column(db.String(30), nullable=False, index=True)  # CREAR, ACTUALIZAR, ELIMINAR, LOGIN, etc.
+    modulo = db.Column(db.String(80), index=True)
+    entidad = db.Column(db.String(80), index=True)
+    entidad_id = db.Column(db.String(80))
+
+    descripcion = db.Column(db.Text)
+    datos_antes = db.Column(db.Text)
+    datos_despues = db.Column(db.Text)
+
+    ip = db.Column(db.String(64))
+    endpoint = db.Column(db.String(255))
+    metodo = db.Column(db.String(10))
+    ruta = db.Column(db.String(255))
+    status_code = db.Column(db.Integer)
+
+    usuario = db.relationship('Usuario', lazy='joined')
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'fecha': self.fecha.isoformat() if self.fecha else None,
+            'usuario_id': self.usuario_id,
+            'usuario_nombre': self.usuario_nombre,
+            'usuario_username': self.usuario_username,
+            'rol': self.rol,
+            'accion': self.accion,
+            'modulo': self.modulo,
+            'entidad': self.entidad,
+            'entidad_id': self.entidad_id,
+            'descripcion': self.descripcion,
+            'datos_antes': self.datos_antes,
+            'datos_despues': self.datos_despues,
+            'ip': self.ip,
+            'endpoint': self.endpoint,
+            'metodo': self.metodo,
+            'ruta': self.ruta,
+            'status_code': self.status_code,
+        }

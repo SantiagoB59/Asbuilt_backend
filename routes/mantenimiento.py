@@ -351,6 +351,16 @@ def crear():
         alerta.fecha_resolucion = datetime.now(ZoneInfo("America/Bogota"))
         alerta.mantenimiento_id = mantenimiento.id
 
+    # =====================================
+    # CORRECTIVO: no vuelve a pedirse
+    # =====================================
+    es_correctivo = (
+        tipo == 'CR'
+        or (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+    )
+    if es_correctivo:
+        vpi.activo = False
+
     db.session.commit()
 
 # =====================================
@@ -891,6 +901,21 @@ def crear_maquinaria():
                 alerta.maquinaria_mantenimiento_id = (
                     mantenimiento.id
                 )
+
+    # =====================================
+    # CORRECTIVO: no vuelve a pedirse
+    # =====================================
+    tipo_efectivo = codigo_tipo_mantenimiento(
+        tipo if tipo else (
+            mpi.plan_item.tipo_mantenimiento if mpi.plan_item else None
+        )
+    )
+    es_correctivo = (
+        tipo_efectivo == 'CR'
+        or (mpi.plan_item and mpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+    )
+    if es_correctivo:
+        mpi.activo = False
 
     # =====================================
     # COMMIT
