@@ -444,6 +444,217 @@ class Vehiculo(db.Model):
                 else None,
         }
 
+# ==========================
+# VERIFICACIONES DE KILOMETRAJE
+# ==========================
+class VerificacionKm(db.Model):
+    """
+    Historial de cambios manuales de kilometraje realizados por
+    administración (flujo de verificación de kilometraje).
+
+    Guarda la foto del estado anterior para poder anular o corregir
+    un registro sin perder trazabilidad.
+    """
+
+    __tablename__ = "verificaciones_km"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    vehiculo_id = db.Column(
+        db.Integer,
+        db.ForeignKey("vehiculos.id"),
+        nullable=False,
+        index=True
+    )
+
+    usuario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True,
+        index=True
+    )
+
+    inspeccion_id = db.Column(
+        db.Integer,
+        db.ForeignKey("inspecciones.id"),
+        nullable=True,
+        index=True
+    )
+
+    # Origen de la lectura: VERIFICACION (administración) o
+    # PREOPERACIONAL (operador).
+    origen = db.Column(
+        db.String(20),
+        nullable=False,
+        default="VERIFICACION",
+        index=True
+    )
+
+    # Lecturas
+    km_anterior = db.Column(db.Integer)
+    km_nuevo = db.Column(db.Integer, nullable=False)
+
+    # Estado anterior del vehículo (para revertir completo)
+    km_gps_anterior = db.Column(db.Float)
+    km_gps_inicial_anterior = db.Column(db.Float)
+    km_base_control_anterior = db.Column(db.Integer)
+    requiere_verificacion_anterior = db.Column(db.Boolean, default=False)
+    fecha_ultima_verificacion_anterior = db.Column(db.Date)
+    fecha_proxima_verificacion_anterior = db.Column(db.Date)
+
+    estado = db.Column(
+        db.String(20),
+        nullable=False,
+        default="VALIDO",
+        index=True
+    )
+
+    # Detectada automáticamente como lectura atípica.
+    motivo_anomalia = db.Column(db.Text)
+
+    # Indica si la lectura ya fue aplicada al activo. Las lecturas
+    # anómalas quedan pendientes hasta que administración las apruebe,
+    # corrija o anule.
+    aplicada = db.Column(db.Boolean, nullable=False, default=True, index=True)
+
+    fecha_lectura = db.Column(db.DateTime)
+
+    # Anulación
+    anulado = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    anulado_at = db.Column(db.DateTime)
+    anulado_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+    motivo_anulacion = db.Column(db.Text)
+
+    # Corrección
+    corregido = db.Column(db.Boolean, nullable=False, default=False)
+    corregido_at = db.Column(db.DateTime)
+    corregido_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+    motivo_correccion = db.Column(db.Text)
+
+    observaciones = db.Column(db.Text)
+
+    created_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota")),
+        nullable=False
+    )
+
+    updated_at = db.Column(
+        db.DateTime,
+        onupdate=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    # Relaciones
+    vehiculo = db.relationship(
+        "Vehiculo",
+        backref=db.backref("verificaciones_km", lazy=True)
+    )
+
+    usuario = db.relationship(
+        "Usuario",
+        foreign_keys=[usuario_id]
+    )
+
+    inspeccion = db.relationship(
+        "Inspeccion",
+        foreign_keys=[inspeccion_id]
+    )
+
+    anulador = db.relationship(
+        "Usuario",
+        foreign_keys=[anulado_por]
+    )
+
+    corrector = db.relationship(
+        "Usuario",
+        foreign_keys=[corregido_por]
+    )
+
+    def to_dict(self):
+        km_anterior = self.km_anterior
+        km_nuevo = self.km_nuevo
+        delta = None
+        if km_anterior is not None and km_nuevo is not None:
+            delta = km_nuevo - km_anterior
+
+        return {
+            "id": self.id,
+            "vehiculo_id": self.vehiculo_id,
+            "placa": self.vehiculo.placa if self.vehiculo else None,
+            "marca": self.vehiculo.marca if self.vehiculo else None,
+            "linea": self.vehiculo.linea if self.vehiculo else None,
+            "modelo": self.vehiculo.modelo if self.vehiculo else None,
+
+            "usuario_id": self.usuario_id,
+            "usuario": self.usuario.nombre if self.usuario else None,
+
+            "inspeccion_id": self.inspeccion_id,
+            "origen": self.origen,
+            "es_anomalia": bool(
+                self.estado == "ANOMALO" or self.motivo_anomalia
+            ),
+            "motivo_anomalia": self.motivo_anomalia,
+            "aplicada": bool(self.aplicada),
+
+            "km_anterior": km_anterior,
+            "km_nuevo": km_nuevo,
+            "delta": delta,
+
+            "km_gps_anterior": self.km_gps_anterior,
+            "km_gps_inicial_anterior": self.km_gps_inicial_anterior,
+            "km_base_control_anterior": self.km_base_control_anterior,
+            "requiere_verificacion_anterior": bool(self.requiere_verificacion_anterior),
+            "fecha_ultima_verificacion_anterior": (
+                str(self.fecha_ultima_verificacion_anterior)
+                if self.fecha_ultima_verificacion_anterior else None
+            ),
+            "fecha_proxima_verificacion_anterior": (
+                str(self.fecha_proxima_verificacion_anterior)
+                if self.fecha_proxima_verificacion_anterior else None
+            ),
+
+            "estado": self.estado,
+            "anulado": bool(self.anulado),
+            "anulado_at": (
+                self.anulado_at.isoformat() if self.anulado_at else None
+            ),
+            "anulado_por": self.anulado_por,
+            "anulador": self.anulador.nombre if self.anulador else None,
+            "motivo_anulacion": self.motivo_anulacion,
+
+            "corregido": bool(self.corregido),
+            "corregido_at": (
+                self.corregido_at.isoformat() if self.corregido_at else None
+            ),
+            "corregido_por": self.corregido_por,
+            "corrector": self.corrector.nombre if self.corrector else None,
+            "motivo_correccion": self.motivo_correccion,
+
+            "observaciones": self.observaciones,
+
+            "fecha_lectura": (
+                self.fecha_lectura.isoformat()
+                if self.fecha_lectura else None
+            ),
+
+            "created_at": (
+                self.created_at.isoformat() if self.created_at else None
+            ),
+            "updated_at": (
+                self.updated_at.isoformat() if self.updated_at else None
+            ),
+        }
+
+
+# ==========================
 # DOCUMENTOS TIPO
 # ==========================
 class DocumentoTipo(db.Model):
@@ -1052,6 +1263,14 @@ class Mantenimiento(db.Model):
     )
 
     # ==========================
+    # ANULACION / ANOMALIA
+    # ==========================
+    anulado = db.Column(db.Boolean, default=False, nullable=False)
+    anulado_at = db.Column(db.DateTime)
+    anulado_por = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=True)
+    motivo_anulacion = db.Column(db.Text)
+
+    # ==========================
     # FECHAS SISTEMA
     # ==========================
     created_at = db.Column(
@@ -1149,6 +1368,14 @@ class Mantenimiento(db.Model):
             "responsable": self.responsable,
 
             "completado": self.completado,
+
+            # ==========================
+            # ANULACION
+            # ==========================
+            "anulado": bool(getattr(self, 'anulado', False)),
+            "anulado_at": self.anulado_at.isoformat() if getattr(self, 'anulado_at', None) else None,
+            "anulado_por": getattr(self, 'anulado_por', None),
+            "motivo_anulacion": getattr(self, 'motivo_anulacion', None),
 
             # ==========================
             # FECHAS
@@ -1410,9 +1637,26 @@ class MaquinariaHoras(db.Model):
         nullable=False
     )
 
+    usuario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+
+    inspeccion_id = db.Column(
+        db.Integer,
+        db.ForeignKey("inspecciones.id"),
+        nullable=True
+    )
+
     horas = db.Column(
         db.Numeric(12, 2),
         nullable=False
+    )
+
+    lectura_anterior = db.Column(
+        db.Numeric(12, 2),
+        nullable=True
     )
 
     fecha = db.Column(
@@ -1431,6 +1675,49 @@ class MaquinariaHoras(db.Model):
         default="MANUAL"
     )
 
+    estado = db.Column(
+        db.String(20),
+        nullable=False,
+        default="VALIDO",
+        index=True
+    )
+
+    motivo_anomalia = db.Column(db.Text)
+
+    aplicada = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=True,
+        index=True
+    )
+
+    anulado = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        index=True
+    )
+    anulado_at = db.Column(db.DateTime)
+    anulado_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+    motivo_anulacion = db.Column(db.Text)
+
+    corregido = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False
+    )
+    corregido_at = db.Column(db.DateTime)
+    corregido_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+    motivo_correccion = db.Column(db.Text)
+
     maquinaria = db.relationship(
         "Maquinaria",
         backref=db.backref(
@@ -1438,6 +1725,84 @@ class MaquinariaHoras(db.Model):
             lazy=True
         )
     )
+
+    usuario = db.relationship(
+        "Usuario",
+        foreign_keys=[usuario_id]
+    )
+
+    inspeccion = db.relationship(
+        "Inspeccion",
+        foreign_keys=[inspeccion_id]
+    )
+
+    anulador = db.relationship(
+        "Usuario",
+        foreign_keys=[anulado_por]
+    )
+
+    corrector = db.relationship(
+        "Usuario",
+        foreign_keys=[corregido_por]
+    )
+
+    def to_dict(self):
+        lectura_anterior = (
+            float(self.lectura_anterior)
+            if self.lectura_anterior is not None else None
+        )
+        horas = float(self.horas) if self.horas is not None else None
+
+        delta = None
+        if lectura_anterior is not None and horas is not None:
+            delta = round(horas - lectura_anterior, 2)
+
+        return {
+            "id": self.id,
+            "maquinaria_id": self.maquinaria_id,
+            "codigo": self.maquinaria.codigo if self.maquinaria else None,
+            "marca": self.maquinaria.marca if self.maquinaria else None,
+            "modelo": self.maquinaria.modelo if self.maquinaria else None,
+            "linea": self.maquinaria.linea if self.maquinaria else None,
+            "tipo": (
+                self.maquinaria.tipo_maquinaria.nombre
+                if self.maquinaria and self.maquinaria.tipo_maquinaria
+                else None
+            ),
+
+            "usuario_id": self.usuario_id,
+            "usuario": self.usuario.nombre if self.usuario else None,
+            "inspeccion_id": self.inspeccion_id,
+            "origen": self.origen,
+
+            "lectura_anterior": lectura_anterior,
+            "horas": horas,
+            "delta": delta,
+            "fecha": self.fecha.isoformat() if self.fecha else None,
+
+            "estado": self.estado,
+            "es_anomalia": bool(
+                self.estado == "ANOMALO" or self.motivo_anomalia
+            ),
+            "motivo_anomalia": self.motivo_anomalia,
+            "aplicada": bool(self.aplicada),
+
+            "anulado": bool(self.anulado),
+            "anulado_at": (
+                self.anulado_at.isoformat() if self.anulado_at else None
+            ),
+            "anulado_por": self.anulado_por,
+            "anulador": self.anulador.nombre if self.anulador else None,
+            "motivo_anulacion": self.motivo_anulacion,
+
+            "corregido": bool(self.corregido),
+            "corregido_at": (
+                self.corregido_at.isoformat() if self.corregido_at else None
+            ),
+            "corregido_por": self.corregido_por,
+            "corrector": self.corrector.nombre if self.corrector else None,
+            "motivo_correccion": self.motivo_correccion,
+        }
 # ==========================
 # MAQUINARIA PLAN ITEM
 # ==========================
@@ -1684,6 +2049,12 @@ class MaquinariaMantenimiento(db.Model):
 
     completado = db.Column(db.Boolean, default=True)
 
+    # ANULACION / ANOMALIA
+    anulado = db.Column(db.Boolean, default=False, nullable=False)
+    anulado_at = db.Column(db.DateTime)
+    anulado_por = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=True)
+    motivo_anulacion = db.Column(db.Text)
+
     created_at = db.Column(
         db.DateTime,
         server_default=db.func.now()
@@ -1746,6 +2117,10 @@ class MaquinariaMantenimiento(db.Model):
             "observaciones": self.observaciones,
 
             "completado": self.completado,
+            "anulado": bool(getattr(self, 'anulado', False)),
+            "anulado_at": self.anulado_at.isoformat() if getattr(self, 'anulado_at', None) else None,
+            "anulado_por": getattr(self, 'anulado_por', None),
+            "motivo_anulacion": getattr(self, 'motivo_anulacion', None),
             "horas_programadas": self.horas_programadas,
             "plan_item": (
                 plan_item.to_dict() if plan_item else None

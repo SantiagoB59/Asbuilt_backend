@@ -4,7 +4,8 @@ from models import (
     VehiculoDocumento,
     DocumentoTipo,
     TipoVehiculo,
-    VehiculoCampoValor, TipoVehiculoCampo, 
+    VehiculoCampoValor, TipoVehiculoCampo,
+    VerificacionKm,
 )
 from models import VehiculoUbicacionActual
 # from services.satrack_service import sincronizar_satrack
@@ -13,8 +14,17 @@ import os
 import uuid
 import json
 from sqlalchemy import or_
+from flask_jwt_extended import jwt_required, get_jwt_identity, verify_jwt_in_request
+from services.auditoria_service import registrar_movimiento
+from services.lecturas_service import (
+    registrar_lectura_vehiculo,
+    aplicar_lectura_vehiculo,
+    anular_lectura_vehiculo,
+    restaurar_lectura_vehiculo,
+)
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
+from zoneinfo import ZoneInfo
 
 vehiculos_bp = Blueprint('vehiculos', __name__)
 
@@ -593,38 +603,53 @@ def actualizar_km(placa):
     km = request.args.get('km', type=int)
 
     if km is None:
+        data = request.get_json(silent=True) or {}
+        try:
+            km = int(data.get('km'))
+        except (TypeError, ValueError):
+            km = None
+
+    if km is None:
         return jsonify({"error": "km requerido"}), 400
 
-    # ==========================
-    # Kilometraje ingresado
-    # ==========================
-    v.km_actual = km
+    if km < 0:
+        return jsonify({"error": "El kilometraje no puede ser negativo"}), 400
 
-    # ==========================
-    # RECALIBRAR EL SISTEMA
-    # ==========================
-    if (
-        v.km_gps is not None and
-        v.km_gps_inicial is not None and
-        v.km_base_control is not None
-    ):
-        v.km_base_control = km
-        v.km_gps_inicial = v.km_gps
+    antes = v.to_dict()
 
-    # ==========================
-    # Cerrar la verificación
-    # ==========================
-    v.requiere_verificacion_km = False
-
-    v.fecha_ultima_verificacion = date.today()
-
-    v.fecha_proxima_verificacion = (
-        date.today() + timedelta(days=15)
+    # La lectura administrativa siempre se aplica, porque es una
+    # decisión explícita del administrador. Si es atípica se marca
+    # como ANOMALO para poder corregirla o anularla después.
+    registro = registrar_lectura_vehiculo(
+        v,
+        km,
+        origen='VERIFICACION',
+        usuario_id=_usuario_actual_id(),
+        marcar_verificacion=True,
+        forzar_aplicacion=True,
     )
 
     db.session.commit()
 
-    return jsonify(v.to_dict())
+    registrar_movimiento(
+        'VERIFICAR_KM',
+        modulo='vehiculos',
+        entidad='VerificacionKm',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Actualizó kilometraje de {v.placa}: '
+            f'{registro.km_anterior} -> {registro.km_nuevo}'
+        ),
+        datos_antes=antes,
+        datos_despues=v.to_dict(),
+    )
+
+    result = v.to_dict()
+    result['verificacion_id'] = registro.id
+    result['anomalia'] = bool(registro.estado == 'ANOMALO')
+    result['aplicada'] = bool(registro.aplicada)
+    result['motivo_anomalia'] = registro.motivo_anomalia
+    return jsonify(result)
 
 
 # ==========================
@@ -891,4 +916,259 @@ def cantidad_pendientes_verificacion():
 
     return jsonify({
         "total": total
+    })
+
+
+# ==========================================================
+# HISTORIAL DE VERIFICACIONES DE KILOMETRAJE
+# ==========================================================
+
+def _usuario_actual_id():
+    try:
+        verify_jwt_in_request(optional=True)
+        identity = get_jwt_identity()
+        if identity is None:
+            return None
+        if isinstance(identity, dict):
+            return identity.get('id')
+        return int(identity)
+    except Exception:
+        return None
+
+
+@vehiculos_bp.route('/verificaciones-km', methods=['GET'])
+@jwt_required()
+def listar_verificaciones_km():
+    query = VerificacionKm.query.join(VerificacionKm.vehiculo)
+
+    vehiculo_id = request.args.get('vehiculo_id', type=int)
+    placa = (request.args.get('placa') or '').strip()
+    estado = (request.args.get('estado') or 'TODOS').upper()
+    desde = request.args.get('desde')
+    hasta = request.args.get('hasta')
+
+    if vehiculo_id:
+        query = query.filter(VerificacionKm.vehiculo_id == vehiculo_id)
+
+    if placa:
+        query = query.filter(Vehiculo.placa.ilike(f'%{placa}%'))
+
+    if estado == 'ANULADO':
+        query = query.filter(VerificacionKm.anulado == True)
+    elif estado in ('ANOMALO', 'PENDIENTE'):
+        query = query.filter(
+            VerificacionKm.anulado == False,
+            VerificacionKm.estado == 'ANOMALO',
+        )
+        if estado == 'PENDIENTE':
+            query = query.filter(VerificacionKm.aplicada == False)
+    elif estado == 'VALIDO':
+        query = query.filter(
+            VerificacionKm.anulado == False,
+            VerificacionKm.estado == 'VALIDO',
+        )
+
+    if desde:
+        query = query.filter(
+            VerificacionKm.created_at >= f'{desde} 00:00:00'
+        )
+
+    if hasta:
+        query = query.filter(
+            VerificacionKm.created_at <= f'{hasta} 23:59:59'
+        )
+
+    registros = (
+        query
+        .order_by(VerificacionKm.created_at.desc(), VerificacionKm.id.desc())
+        .limit(500)
+        .all()
+    )
+
+    return jsonify([r.to_dict() for r in registros])
+
+
+@vehiculos_bp.route('/verificaciones-km/<int:id>/anular', methods=['POST'])
+@jwt_required()
+def anular_verificacion_km(id):
+    registro = VerificacionKm.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+    motivo = (
+        data.get('motivo') or
+        data.get('motivo_anulacion') or
+        ''
+    ).strip()
+
+    if not motivo:
+        return jsonify({'error': 'Debe indicar el motivo de anulación'}), 400
+
+    if registro.anulado:
+        return jsonify({'error': 'La verificación ya está anulada'}), 400
+
+    v = registro.vehiculo
+    vehiculo_antes = v.to_dict() if v else None
+    era_actual = anular_lectura_vehiculo(
+        registro,
+        motivo,
+        _usuario_actual_id(),
+    )
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'ANULAR',
+        modulo='vehiculos',
+        entidad='VerificacionKm',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Anuló verificación de km de {v.placa if v else registro.vehiculo_id}: '
+            f'{registro.km_anterior} -> {registro.km_nuevo}'
+        ),
+        datos_antes=vehiculo_antes,
+        datos_despues=v.to_dict() if v else None,
+    )
+
+    return jsonify({
+        'message': 'Verificación anulada correctamente',
+        'aplicada_al_vehiculo': era_actual,
+        'verificacion': registro.to_dict(),
+        'vehiculo': v.to_dict() if v else None,
+    })
+
+
+@vehiculos_bp.route('/verificaciones-km/<int:id>/corregir', methods=['POST'])
+@jwt_required()
+def corregir_verificacion_km(id):
+    registro = VerificacionKm.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+
+    try:
+        km_nuevo = int(data.get('km_nuevo', data.get('km')))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Debe indicar un kilometraje válido'}), 400
+
+    if km_nuevo < 0:
+        return jsonify({'error': 'El kilometraje no puede ser negativo'}), 400
+
+    motivo = (data.get('motivo') or '').strip()
+    if not motivo:
+        return jsonify({'error': 'Debe indicar el motivo de la corrección'}), 400
+
+    v = registro.vehiculo
+    vehiculo_antes = v.to_dict() if v else None
+    km_anterior = registro.km_nuevo
+
+    era_actual = False
+
+    if registro.anulado:
+        # Se corrige el historial, pero no se reaplica porque la
+        # lectura está anulada.
+        registro.km_nuevo = km_nuevo
+    else:
+        aplicar_lectura_vehiculo(registro, km_nuevo)
+        era_actual = True
+
+    registro.corregido = True
+    registro.corregido_at = datetime.now(ZoneInfo('America/Bogota'))
+    registro.corregido_por = _usuario_actual_id()
+    registro.motivo_correccion = motivo
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'CORREGIR',
+        modulo='vehiculos',
+        entidad='VerificacionKm',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Corrigió verificación de km de '
+            f'{v.placa if v else registro.vehiculo_id}: '
+            f'{km_anterior} -> {km_nuevo}'
+        ),
+        datos_antes=vehiculo_antes,
+        datos_despues=v.to_dict() if v else None,
+    )
+
+    return jsonify({
+        'message': 'Verificación corregida correctamente',
+        'aplicada_al_vehiculo': era_actual,
+        'verificacion': registro.to_dict(),
+        'vehiculo': v.to_dict() if v else None,
+    })
+
+
+@vehiculos_bp.route('/verificaciones-km/<int:id>/restaurar', methods=['POST'])
+@jwt_required()
+def restaurar_verificacion_km(id):
+    registro = VerificacionKm.query.get_or_404(id)
+
+    if not registro.anulado:
+        return jsonify({'error': 'La verificación no está anulada'}), 400
+
+    v = registro.vehiculo
+    vehiculo_antes = v.to_dict() if v else None
+    aplicada = restaurar_lectura_vehiculo(registro)
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'RESTAURAR',
+        modulo='vehiculos',
+        entidad='VerificacionKm',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Restauró verificación de km de '
+            f'{v.placa if v else registro.vehiculo_id}: '
+            f'{registro.km_nuevo}'
+        ),
+        datos_antes=vehiculo_antes,
+        datos_despues=v.to_dict() if v else None,
+    )
+
+    return jsonify({
+        'message': 'Verificación restaurada correctamente',
+        'aplicada_al_vehiculo': aplicada,
+        'verificacion': registro.to_dict(),
+        'vehiculo': v.to_dict() if v else None,
+    })
+
+
+@vehiculos_bp.route('/verificaciones-km/<int:id>/aprobar', methods=['POST'])
+@jwt_required()
+def aprobar_verificacion_km(id):
+    registro = VerificacionKm.query.get_or_404(id)
+
+    if registro.anulado:
+        return jsonify({
+            'error': 'La verificación está anulada. Restáurela primero.'
+        }), 400
+
+    v = registro.vehiculo
+    vehiculo_antes = v.to_dict() if v else None
+
+    aplicar_lectura_vehiculo(registro)
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'APROBAR',
+        modulo='vehiculos',
+        entidad='VerificacionKm',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Aprobó lectura atípica de km de '
+            f'{v.placa if v else registro.vehiculo_id}: '
+            f'{registro.km_anterior} -> {registro.km_nuevo}'
+        ),
+        datos_antes=vehiculo_antes,
+        datos_despues=v.to_dict() if v else None,
+    )
+
+    return jsonify({
+        'message': 'Lectura aprobada y aplicada al vehículo',
+        'aplicada_al_vehiculo': True,
+        'verificacion': registro.to_dict(),
+        'vehiculo': v.to_dict() if v else None,
     })

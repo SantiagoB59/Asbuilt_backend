@@ -130,10 +130,13 @@ def listar():
     hasta = request.args.get('hasta')
 
     # JOIN con Vehiculo
+    incluir_anulados = request.args.get('incluir_anulados', 'false').lower() == 'true'
     query = (
         Mantenimiento.query
         .join(Mantenimiento.vehiculo)
         )
+    if not incluir_anulados:
+        query = query.filter((Mantenimiento.anulado == False) | (Mantenimiento.anulado.is_(None)))
 
     if placa:
         query = query.filter(

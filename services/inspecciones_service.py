@@ -26,6 +26,10 @@ from models import (
     MaquinariaHoras,
 )
 from services.alertas_service import crear_alerta
+from services.lecturas_service import (
+    registrar_lectura_vehiculo,
+    registrar_lectura_maquinaria,
+)
 from datetime import datetime
 from sqlalchemy import func
 import os
@@ -1184,10 +1188,19 @@ class InspeccionService:
                 inspeccion.foto_contador_final = data["foto"]
             
             # =================================================
-            # ACTUALIZAR LECTURA DEL ACTIVO
+            # REGISTRAR Y APLICAR LECTURA DEL ACTIVO
+            # =================================================
+            # La lectura se registra siempre en el historial. Si es
+            # atípica queda como ANOMALO y NO se aplica al activo;
+            # administración la revisa desde Anomalías de kilometraje.
             # =================================================
 
-            # MAQUINARIA: conservar el comportamiento actual
+            fecha_lectura = (
+                inspeccion.hora_fin or
+                datetime.now(ZoneInfo("America/Bogota"))
+            )
+
+            # MAQUINARIA
             if (
                 tipo_medicion == "HOROMETRO"
                 and inspeccion.maquinaria_id is not None
@@ -1195,17 +1208,17 @@ class InspeccionService:
                 maquinaria = Maquinaria.query.get(inspeccion.maquinaria_id)
 
                 if maquinaria:
-                    maquinaria.horometro_actual = lectura
-
-                    registro_horas = MaquinariaHoras(
-                        maquinaria_id=maquinaria.id,
-                        horas=lectura,
+                    registrar_lectura_maquinaria(
+                        maquinaria,
+                        lectura,
                         origen="PREOPERACIONAL",
+                        usuario_id=inspeccion.usuario_id,
+                        inspeccion_id=inspeccion.id,
+                        fecha_lectura=fecha_lectura,
+                        forzar_aplicacion=False,
                     )
 
-                    db.session.add(registro_horas)
-
-            # VEHÍCULO O TRACTOMULA: actualizar kilometraje
+            # VEHÍCULO O TRACTOMULA
             elif (
                 tipo_medicion == "KILOMETRAJE"
                 and inspeccion.vehiculo_id is not None
@@ -1213,7 +1226,15 @@ class InspeccionService:
                 vehiculo = Vehiculo.query.get(inspeccion.vehiculo_id)
 
                 if vehiculo:
-                    vehiculo.km_actual = lectura
+                    registrar_lectura_vehiculo(
+                        vehiculo,
+                        lectura,
+                        origen="PREOPERACIONAL",
+                        usuario_id=inspeccion.usuario_id,
+                        inspeccion_id=inspeccion.id,
+                        fecha_lectura=fecha_lectura,
+                        forzar_aplicacion=False,
+                    )
 
 
         # =====================================================

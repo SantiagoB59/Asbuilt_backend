@@ -4,7 +4,20 @@ from extensions import db
 import os
 import uuid
 from sqlalchemy import or_
-from models import TipoMaquinaria
+from models import TipoMaquinaria, MaquinariaHoras
+from flask_jwt_extended import (
+    jwt_required,
+    get_jwt_identity,
+    verify_jwt_in_request,
+)
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from services.auditoria_service import registrar_movimiento
+from services.lecturas_service import (
+    aplicar_lectura_maquinaria,
+    anular_lectura_maquinaria,
+    restaurar_lectura_maquinaria,
+)
 
 maquinaria_bp = Blueprint('maquinaria', __name__)
 
@@ -458,3 +471,288 @@ def tipos():
         }
         for t in tipos
     ])
+
+
+# ============================================================
+# ANOMALÍAS DE HORÓMETRO
+# ============================================================
+
+def _usuario_actual_id():
+    try:
+        verify_jwt_in_request(optional=True)
+        identity = get_jwt_identity()
+        if identity is None:
+            return None
+        if isinstance(identity, dict):
+            return identity.get('id')
+        return int(identity)
+    except Exception:
+        return None
+
+
+@maquinaria_bp.route('/horas-anomalias', methods=['GET'])
+@jwt_required()
+def listar_horas_anomalias():
+    query = MaquinariaHoras.query.join(MaquinariaHoras.maquinaria)
+
+    maquinaria_id = request.args.get('maquinaria_id', type=int)
+    codigo = (request.args.get('codigo') or '').strip()
+    estado = (request.args.get('estado') or 'ANOMALO').upper()
+    desde = request.args.get('desde')
+    hasta = request.args.get('hasta')
+
+    if maquinaria_id:
+        query = query.filter(
+            MaquinariaHoras.maquinaria_id == maquinaria_id
+        )
+
+    if codigo:
+        query = query.filter(Maquinaria.codigo.ilike(f'%{codigo}%'))
+
+    if estado == 'ANULADO':
+        query = query.filter(MaquinariaHoras.anulado == True)
+    elif estado in ('ANOMALO', 'PENDIENTE'):
+        query = query.filter(
+            MaquinariaHoras.anulado == False,
+            MaquinariaHoras.estado == 'ANOMALO',
+        )
+        if estado == 'PENDIENTE':
+            query = query.filter(MaquinariaHoras.aplicada == False)
+    elif estado == 'VALIDO':
+        query = query.filter(
+            MaquinariaHoras.anulado == False,
+            MaquinariaHoras.estado == 'VALIDO',
+        )
+
+    if desde:
+        query = query.filter(
+            MaquinariaHoras.fecha >= f'{desde} 00:00:00'
+        )
+
+    if hasta:
+        query = query.filter(
+            MaquinariaHoras.fecha <= f'{hasta} 23:59:59'
+        )
+
+    registros = (
+        query
+        .order_by(
+            MaquinariaHoras.fecha.desc(),
+            MaquinariaHoras.id.desc()
+        )
+        .limit(500)
+        .all()
+    )
+
+    return jsonify([r.to_dict() for r in registros])
+
+
+@maquinaria_bp.route(
+    '/horas-anomalias/<int:id>/aprobar',
+    methods=['POST']
+)
+@jwt_required()
+def aprobar_horas_anomalia(id):
+    registro = MaquinariaHoras.query.get_or_404(id)
+
+    if registro.anulado:
+        return jsonify({
+            'error': 'La lectura está anulada. Restáurela primero.'
+        }), 400
+
+    m = registro.maquinaria
+    antes = m.to_dict() if m else None
+
+    aplicar_lectura_maquinaria(registro)
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'APROBAR',
+        modulo='maquinaria',
+        entidad='MaquinariaHoras',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Aprobó lectura atípica de horómetro de '
+            f'{m.codigo if m else registro.maquinaria_id}: '
+            f'{registro.lectura_anterior} -> {registro.horas}'
+        ),
+        datos_antes=antes,
+        datos_despues=m.to_dict() if m else None,
+    )
+
+    return jsonify({
+        'message': 'Lectura aprobada y aplicada a la maquinaria',
+        'aplicada_a_maquinaria': True,
+        'lectura': registro.to_dict(),
+        'maquinaria': m.to_dict() if m else None,
+    })
+
+
+@maquinaria_bp.route(
+    '/horas-anomalias/<int:id>/corregir',
+    methods=['POST']
+)
+@jwt_required()
+def corregir_horas_anomalia(id):
+    registro = MaquinariaHoras.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+
+    try:
+        horas = float(data.get('horas', data.get('horometro')))
+    except (TypeError, ValueError):
+        return jsonify({
+            'error': 'Debe indicar un valor de horómetro válido'
+        }), 400
+
+    if horas < 0:
+        return jsonify({
+            'error': 'El horómetro no puede ser negativo'
+        }), 400
+
+    motivo = (data.get('motivo') or '').strip()
+
+    if not motivo:
+        return jsonify({
+            'error': 'Debe indicar el motivo de la corrección'
+        }), 400
+
+    m = registro.maquinaria
+    antes = m.to_dict() if m else None
+    horas_anteriores = registro.horas
+
+    if registro.anulado:
+        registro.horas = horas
+        aplicada = False
+    else:
+        aplicar_lectura_maquinaria(registro, horas)
+        aplicada = True
+
+    registro.corregido = True
+    registro.corregido_at = datetime.now(ZoneInfo('America/Bogota'))
+    registro.corregido_por = _usuario_actual_id()
+    registro.motivo_correccion = motivo
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'CORREGIR',
+        modulo='maquinaria',
+        entidad='MaquinariaHoras',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Corrigió lectura de horómetro de '
+            f'{m.codigo if m else registro.maquinaria_id}: '
+            f'{horas_anteriores} -> {registro.horas}'
+        ),
+        datos_antes=antes,
+        datos_despues=m.to_dict() if m else None,
+    )
+
+    return jsonify({
+        'message': 'Lectura corregida correctamente',
+        'aplicada_a_maquinaria': aplicada,
+        'lectura': registro.to_dict(),
+        'maquinaria': m.to_dict() if m else None,
+    })
+
+
+@maquinaria_bp.route(
+    '/horas-anomalias/<int:id>/anular',
+    methods=['POST']
+)
+@jwt_required()
+def anular_horas_anomalia(id):
+    registro = MaquinariaHoras.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+    motivo = (
+        data.get('motivo') or
+        data.get('motivo_anulacion') or
+        ''
+    ).strip()
+
+    if not motivo:
+        return jsonify({
+            'error': 'Debe indicar el motivo de anulación'
+        }), 400
+
+    if registro.anulado:
+        return jsonify({
+            'error': 'La lectura ya está anulada'
+        }), 400
+
+    m = registro.maquinaria
+    antes = m.to_dict() if m else None
+
+    aplicada = anular_lectura_maquinaria(
+        registro,
+        motivo,
+        _usuario_actual_id(),
+    )
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'ANULAR',
+        modulo='maquinaria',
+        entidad='MaquinariaHoras',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Anuló lectura de horómetro de '
+            f'{m.codigo if m else registro.maquinaria_id}: '
+            f'{registro.lectura_anterior} -> {registro.horas}'
+        ),
+        datos_antes=antes,
+        datos_despues=m.to_dict() if m else None,
+    )
+
+    return jsonify({
+        'message': 'Lectura anulada correctamente',
+        'aplicada_a_maquinaria': aplicada,
+        'lectura': registro.to_dict(),
+        'maquinaria': m.to_dict() if m else None,
+    })
+
+
+@maquinaria_bp.route(
+    '/horas-anomalias/<int:id>/restaurar',
+    methods=['POST']
+)
+@jwt_required()
+def restaurar_horas_anomalia(id):
+    registro = MaquinariaHoras.query.get_or_404(id)
+
+    if not registro.anulado:
+        return jsonify({
+            'error': 'La lectura no está anulada'
+        }), 400
+
+    m = registro.maquinaria
+    antes = m.to_dict() if m else None
+
+    aplicada = restaurar_lectura_maquinaria(registro)
+
+    db.session.commit()
+
+    registrar_movimiento(
+        'RESTAURAR',
+        modulo='maquinaria',
+        entidad='MaquinariaHoras',
+        entidad_id=registro.id,
+        descripcion=(
+            f'Restauró lectura de horómetro de '
+            f'{m.codigo if m else registro.maquinaria_id}: '
+            f'{registro.horas}'
+        ),
+        datos_antes=antes,
+        datos_despues=m.to_dict() if m else None,
+    )
+
+    return jsonify({
+        'message': 'Lectura restaurada correctamente',
+        'aplicada_a_maquinaria': aplicada,
+        'lectura': registro.to_dict(),
+        'maquinaria': m.to_dict() if m else None,
+    })
