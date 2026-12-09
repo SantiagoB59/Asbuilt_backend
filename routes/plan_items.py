@@ -5,7 +5,8 @@ from models import (
     PlanItem,
     PlanItemActividad,
     TipoVehiculo,
-    TipoMaquinaria
+    TipoMaquinaria,
+    codigo_tipo_mantenimiento
 )
 
 
@@ -195,6 +196,15 @@ def crear_plan_item():
         'KM'
     )
 
+    tipo_mantenimiento = data.get(
+        'tipo_mantenimiento',
+        'PREVENTIVO'
+    )
+
+    es_correctivo = (
+        codigo_tipo_mantenimiento(tipo_mantenimiento) == 'CR'
+    )
+
     # =====================================================
     # VALIDACIONES
     # =====================================================
@@ -302,10 +312,7 @@ def crear_plan_item():
             'descripcion'
         ),
 
-        tipo_mantenimiento=data.get(
-            'tipo_mantenimiento',
-            'PREVENTIVO'
-        ),
+        tipo_mantenimiento=tipo_mantenimiento,
 
         tipo_activo=tipo_activo,
 
@@ -315,12 +322,16 @@ def crear_plan_item():
 
         tipo_control=tipo_control,
 
-        frecuencia_valor=data.get(
-            'frecuencia_valor'
+        # Un correctivo no se programa por
+        # kilometraje / días / horómetro.
+        frecuencia_valor=(
+            None if es_correctivo
+            else data.get('frecuencia_valor')
         ),
 
-        alerta_valor=data.get(
-            'alerta_valor'
+        alerta_valor=(
+            None if es_correctivo
+            else data.get('alerta_valor')
         ),
 
         obligatorio=data.get(
@@ -422,6 +433,15 @@ def actualizar_plan_item(id):
     # =====================================================
     # DATOS PRINCIPALES
     # =====================================================
+
+    nuevo_tipo_mantenimiento = data.get(
+        'tipo_mantenimiento',
+        item.tipo_mantenimiento
+    )
+
+    es_correctivo = (
+        codigo_tipo_mantenimiento(nuevo_tipo_mantenimiento) == 'CR'
+    )
 
     nuevo_tipo_activo = data.get(
         'tipo_activo',
@@ -544,10 +564,7 @@ def actualizar_plan_item(id):
         item.descripcion
     )
 
-    item.tipo_mantenimiento = data.get(
-        'tipo_mantenimiento',
-        item.tipo_mantenimiento
-    )
+    item.tipo_mantenimiento = nuevo_tipo_mantenimiento
 
     item.tipo_activo = nuevo_tipo_activo
 
@@ -560,14 +577,20 @@ def actualizar_plan_item(id):
     )
     item.tipo_control = nuevo_tipo_control
 
-    item.frecuencia_valor = data.get(
-        'frecuencia_valor',
-        item.frecuencia_valor
+    item.frecuencia_valor = (
+        None if es_correctivo
+        else data.get(
+            'frecuencia_valor',
+            item.frecuencia_valor
+        )
     )
 
-    item.alerta_valor = data.get(
-        'alerta_valor',
-        item.alerta_valor
+    item.alerta_valor = (
+        None if es_correctivo
+        else data.get(
+            'alerta_valor',
+            item.alerta_valor
+        )
     )
 
     item.obligatorio = data.get(

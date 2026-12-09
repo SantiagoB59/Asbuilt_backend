@@ -227,15 +227,6 @@ def crear():
         vehiculo_id
     )
 
-    # Si el front no envió el km, tomamos el estimado del vehículo.
-    if km is None:
-        km = vehiculo.km_estimado
-
-    if km is None:
-        return jsonify({
-            "error": "km requerido"
-        }), 400
-
     # =====================================
     # VALIDAR PLAN VEHICULO
     # =====================================
@@ -248,6 +239,27 @@ def crear():
         return jsonify({
             "error": "Plan del vehículo no existe"
         }), 404
+
+    # =====================================
+    # CORRECTIVO: SOLO TRAZABILIDAD
+    # =====================================
+    es_correctivo = (
+        tipo == 'CR'
+        or (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+    )
+
+    # Si el front no envió el km, tomamos el estimado del vehículo.
+    # Para un correctivo el km es opcional: se usa solo para trazabilidad.
+    if km is None:
+        km = vehiculo.km_estimado
+
+    if km is None:
+        if es_correctivo:
+            km = 0
+        else:
+            return jsonify({
+                "error": "km requerido"
+            }), 400
 
     # =====================================
     # SUBIR SOPORTE
@@ -321,19 +333,25 @@ def crear():
     )
 
     db.session.add(mantenimiento)
+
     # =====================================
 # RECALIBRAR KILOMETRAJE DEL VEHÍCULO
 # =====================================
-    if abs(km - vehiculo.km_estimado) > 5:
+    # Un correctivo se registra solo para trazabilidad:
+    # no recalibra el odómetro ni reinicia el ciclo del plan.
+    if not es_correctivo:
 
-        vehiculo.km_base_control = km
-        vehiculo.km_gps_inicial = vehiculo.km_gps
+        if abs(km - vehiculo.km_estimado) > 5:
+
+            vehiculo.km_base_control = km
+            vehiculo.km_gps_inicial = vehiculo.km_gps
+
 # =====================================
 # ACTUALIZAR PLAN
 # =====================================
 
-    vpi.ultimo_km = km
-    vpi.ultima_fecha = mantenimiento.fecha
+        vpi.ultimo_km = km
+        vpi.ultima_fecha = mantenimiento.fecha
 
 # =====================================
 # RESOLVER ALERTAS DEL ITEM EJECUTADO
@@ -354,10 +372,6 @@ def crear():
     # =====================================
     # CORRECTIVO: no vuelve a pedirse
     # =====================================
-    es_correctivo = (
-        tipo == 'CR'
-        or (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
-    )
     if es_correctivo:
         vpi.activo = False
 
@@ -832,20 +846,37 @@ def crear_maquinaria():
     db.session.add(mantenimiento)
 
     # =====================================
-    # ACTUALIZAR ÚLTIMA EJECUCIÓN
+    # CORRECTIVO: NO MUEVE EL HORÓMETRO
     # =====================================
-
-    mpi.ultima_horas = horas
-
-    mpi.ultima_fecha = (
-        mantenimiento.fecha
+    tipo_efectivo = codigo_tipo_mantenimiento(
+        tipo if tipo else (
+            mpi.plan_item.tipo_mantenimiento if mpi.plan_item else None
+        )
+    )
+    es_correctivo = (
+        tipo_efectivo == 'CR'
+        or (mpi.plan_item and mpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
     )
 
     # =====================================
-    # ACTUALIZAR HORÓMETRO
+    # ACTUALIZAR ÚLTIMA EJECUCIÓN
     # =====================================
 
-    maquinaria.horometro_actual = horas
+    # Un correctivo se registra solo para trazabilidad:
+    # no reinicia el ciclo ni altera el horómetro actual.
+    if not es_correctivo:
+
+        mpi.ultima_horas = horas
+
+        mpi.ultima_fecha = (
+            mantenimiento.fecha
+        )
+
+        # =====================================
+        # ACTUALIZAR HORÓMETRO
+        # =====================================
+
+        maquinaria.horometro_actual = horas
 
     # =====================================
     # GUARDAR
@@ -905,15 +936,6 @@ def crear_maquinaria():
     # =====================================
     # CORRECTIVO: no vuelve a pedirse
     # =====================================
-    tipo_efectivo = codigo_tipo_mantenimiento(
-        tipo if tipo else (
-            mpi.plan_item.tipo_mantenimiento if mpi.plan_item else None
-        )
-    )
-    es_correctivo = (
-        tipo_efectivo == 'CR'
-        or (mpi.plan_item and mpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
-    )
     if es_correctivo:
         mpi.activo = False
 

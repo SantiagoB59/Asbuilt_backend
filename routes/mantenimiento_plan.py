@@ -51,6 +51,16 @@ def crear_plan_vehiculo(vehiculo_id):
         plan_item_id
     )
 
+    # =====================================
+    # CORRECTIVO: SIN PROGRAMACIÓN
+    # =====================================
+
+    es_correctivo = (
+        codigo_tipo_mantenimiento(
+            plan_item.tipo_mantenimiento
+        ) == 'CR'
+    )
+
     vpi = VehiculoPlanItem(
 
         vehiculo_id=vehiculo.id,
@@ -63,19 +73,29 @@ def crear_plan_vehiculo(vehiculo_id):
         ),
 
         frecuencia_valor=(
-            data.get('frecuencia_valor')
-            or plan_item.frecuencia_valor
+            None if es_correctivo
+            else (
+                data.get('frecuencia_valor')
+                or plan_item.frecuencia_valor
+            )
         ),
 
         alerta_valor=(
-            data.get('alerta_valor')
-            or plan_item.alerta_valor
+            None if es_correctivo
+            else (
+                data.get('alerta_valor')
+                or plan_item.alerta_valor
+            )
         ),
 
         ultimo_km=(
-            vehiculo.km_actual or 0
+            0 if es_correctivo
+            else (vehiculo.km_actual or 0)
         ),
-        ultima_fecha=date.today(),
+        ultima_fecha=(
+            None if es_correctivo
+            else date.today()
+        ),
 
         activo=True
     )
@@ -197,7 +217,7 @@ def completar(id):
 
         km=km_actual,
 
-        tipo=(
+        tipo=codigo_tipo_mantenimiento(
             vpi.plan_item.tipo_mantenimiento
             if vpi.plan_item else None
         )
@@ -208,22 +228,29 @@ def completar(id):
     )
 
     # =====================================
-    # 🔥 REINICIAR CICLO
+    # CORRECTIVO: NO REINICIA CICLO
     # =====================================
 
-    if vpi.tipo_control == 'KM':
-        vpi.ultimo_km = km_actual
-
-    if vpi.tipo_control == 'DIAS':
-        vpi.ultima_fecha = date.today()
-
-    # CORRECTIVO: no vuelve a pedirse
     es_correctivo = (
         (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
         or codigo_tipo_mantenimiento(
             vpi.plan_item.tipo_mantenimiento if vpi.plan_item else None
         ) == 'CR'
     )
+
+    # =====================================
+    # 🔥 REINICIAR CICLO
+    # =====================================
+
+    if not es_correctivo:
+
+        if vpi.tipo_control == 'KM':
+            vpi.ultimo_km = km_actual
+
+        if vpi.tipo_control == 'DIAS':
+            vpi.ultima_fecha = date.today()
+
+    # CORRECTIVO: no vuelve a pedirse
     if es_correctivo:
         vpi.activo = False
 
