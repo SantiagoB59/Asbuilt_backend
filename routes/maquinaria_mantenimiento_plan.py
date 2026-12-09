@@ -339,3 +339,92 @@ def completar(id):
         "message": "Mantenimiento registrado",
         "mantenimiento": mantenimiento.to_dict()
     }), 201
+
+
+# =========================================
+# EDITAR PLAN MAQUINARIA
+# =========================================
+@maquinaria_plan_bp.route(
+    '/maquinaria/plan/<int:id>',
+    methods=['PUT']
+)
+def actualizar_plan(id):
+
+    mpi = MaquinariaPlanItem.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+
+    es_correctivo = (
+        mpi.plan_item
+        and codigo_tipo_mantenimiento(
+            mpi.plan_item.tipo_mantenimiento
+        ) == 'CR'
+    )
+
+    if not es_correctivo:
+
+        try:
+            frecuencia_horas = int(
+                data.get(
+                    'frecuencia_horas',
+                    mpi.frecuencia_horas or 0
+                ) or 0
+            )
+
+            alerta_horas = int(
+                data.get(
+                    'alerta_horas',
+                    mpi.alerta_horas or 0
+                ) or 0
+            )
+
+        except (TypeError, ValueError):
+            return jsonify({
+                "error": "Los valores de frecuencia y alerta deben ser numéricos"
+            }), 400
+
+        if frecuencia_horas <= 0:
+            return jsonify({
+                "error": "La frecuencia debe ser mayor a cero"
+            }), 400
+
+        if alerta_horas < 0:
+            return jsonify({
+                "error": "La alerta no puede ser negativa"
+            }), 400
+
+        mpi.frecuencia_horas = frecuencia_horas
+        mpi.alerta_horas = alerta_horas
+
+    else:
+        if 'frecuencia_horas' in data:
+            mpi.frecuencia_horas = data.get('frecuencia_horas')
+
+        if 'alerta_horas' in data:
+            mpi.alerta_horas = data.get('alerta_horas')
+
+    db.session.commit()
+
+    return jsonify(mpi.to_dict()), 200
+
+
+# =========================================
+# ELIMINAR PLAN MAQUINARIA
+# =========================================
+@maquinaria_plan_bp.route(
+    '/maquinaria/plan/<int:id>',
+    methods=['DELETE']
+)
+def eliminar_plan(id):
+
+    mpi = MaquinariaPlanItem.query.get_or_404(id)
+
+    # Se conserva el histórico de mantenimientos: el plan se
+    # desactiva y deja de aparecer en la programación.
+    mpi.activo = False
+
+    db.session.commit()
+
+    return jsonify({
+        "message": "Plan de mantenimiento eliminado correctamente"
+    }), 200

@@ -15,7 +15,9 @@ from services.tanqueo_service import (
     obtener_tanqueos_admin,
     obtener_tanqueo,
     cambiar_estado,
-    calcular_metricas
+    calcular_metricas,
+    actualizar_tanqueo,
+    eliminar_tanqueo
 )
 
 
@@ -279,6 +281,111 @@ def obtener(tanqueo_id):
         )
 
     return jsonify(tanqueo.to_dict()), 200
+
+
+def _validar_permiso_edicion(tanqueo, usuario):
+    """
+    Admin puede editar cualquier tanqueo.
+    El operador solo puede editar los suyos y mientras
+    no hayan sido validados.
+    """
+    if validar_rol_admin(usuario):
+        return
+
+    if tanqueo.usuario_id != usuario.id:
+        raise PermissionError(
+            "No tiene permiso para modificar este tanqueo"
+        )
+
+    if str(tanqueo.estado or "").upper() == "VALIDADO":
+        raise PermissionError(
+            "El tanqueo ya fue validado y no puede modificarse"
+        )
+
+
+@tanqueos_bp.put("/<int:tanqueo_id>")
+@jwt_required()
+def actualizar(tanqueo_id):
+    usuario = usuario_actual()
+
+    if not usuario:
+        return respuesta_error("Usuario no encontrado", 404)
+
+    tanqueo = obtener_tanqueo(tanqueo_id)
+
+    if not tanqueo:
+        return respuesta_error("Tanqueo no encontrado", 404)
+
+    try:
+        _validar_permiso_edicion(tanqueo, usuario)
+
+        # FormData (para permitir reemplazar el soporte) o JSON.
+        datos = request.form if request.form else (
+            request.get_json(silent=True) or {}
+        )
+
+        archivo = (
+            request.files.get("archivo")
+            or request.files.get("imagen")
+        )
+
+        actualizado = actualizar_tanqueo(
+            tanqueo=tanqueo,
+            usuario=usuario,
+            datos=datos,
+            archivo=archivo
+        )
+
+        return jsonify(actualizado.to_dict()), 200
+
+    except PermissionError as e:
+        return respuesta_error(str(e), 403)
+
+    except ValueError as e:
+        return respuesta_error(str(e), 400)
+
+    except Exception as e:
+        return respuesta_error(
+            "Error al actualizar el tanqueo",
+            500,
+            str(e)
+        )
+
+
+@tanqueos_bp.delete("/<int:tanqueo_id>")
+@jwt_required()
+def eliminar(tanqueo_id):
+    usuario = usuario_actual()
+
+    if not usuario:
+        return respuesta_error("Usuario no encontrado", 404)
+
+    tanqueo = obtener_tanqueo(tanqueo_id)
+
+    if not tanqueo:
+        return respuesta_error("Tanqueo no encontrado", 404)
+
+    try:
+        _validar_permiso_edicion(tanqueo, usuario)
+
+        eliminar_tanqueo(tanqueo)
+
+        return jsonify({
+            "message": "Tanqueo eliminado correctamente"
+        }), 200
+
+    except PermissionError as e:
+        return respuesta_error(str(e), 403)
+
+    except ValueError as e:
+        return respuesta_error(str(e), 400)
+
+    except Exception as e:
+        return respuesta_error(
+            "Error al eliminar el tanqueo",
+            500,
+            str(e)
+        )
 
 
 @tanqueos_bp.put("/<int:tanqueo_id>/validar")

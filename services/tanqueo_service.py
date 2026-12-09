@@ -205,6 +205,20 @@ def eliminar_archivo(ruta_fisica):
         pass
 
 
+def ruta_fisica_archivo(archivo_path):
+    """
+    Convierte la ruta relativa guardada en la BD
+    (ej. tanqueos/2026/12/archivo.jpg) en la ruta física.
+    """
+    if not archivo_path:
+        return None
+
+    return os.path.join(
+        "uploads",
+        str(archivo_path).replace("\\", "/")
+    )
+
+
 # ============================================================
 # CREAR TANQUEO
 # ============================================================
@@ -386,6 +400,281 @@ def crear_tanqueo(
         raise
 
     return tanqueo
+
+
+# ============================================================
+# ACTUALIZAR / ELIMINAR TANQUEO
+# ============================================================
+
+def _limpiar_texto(valor):
+    if valor is None:
+        return None
+
+    texto = str(valor).strip()
+
+    return texto or None
+
+
+def _validar_activo(usuario, vehiculo_id=None, maquinaria_id=None):
+    """
+    Valida que el activo exista y que el usuario pueda usarlo
+    (admin: cualquier activo; operador: solo asignados).
+    """
+    if not vehiculo_id and not maquinaria_id:
+        raise ValueError(
+            "Debe seleccionar el vehículo o maquinaria tanqueada"
+        )
+
+    if vehiculo_id and maquinaria_id:
+        raise ValueError(
+            "Seleccione un solo activo"
+        )
+
+    if validar_rol_admin(usuario):
+        if vehiculo_id:
+            vehiculo = Vehiculo.query.filter_by(
+                id=vehiculo_id,
+                activo=True
+            ).first()
+
+            if not vehiculo:
+                raise ValueError(
+                    "El vehículo seleccionado no existe o no está activo"
+                )
+
+        if maquinaria_id:
+            maquinaria = Maquinaria.query.filter_by(
+                id=maquinaria_id,
+                activo=True
+            ).first()
+
+            if not maquinaria:
+                raise ValueError(
+                    "La maquinaria seleccionada no existe o no está activa"
+                )
+
+        return
+
+    asignacion = validar_activo_operador(
+        usuario.id,
+        vehiculo_id=vehiculo_id,
+        maquinaria_id=maquinaria_id
+    )
+
+    if not asignacion:
+        raise ValueError(
+            "El activo seleccionado no está asignado a este operador"
+        )
+
+
+def actualizar_tanqueo(tanqueo, usuario, datos, archivo=None):
+    """
+    Actualiza un tanqueo existente.
+
+    `datos` puede ser un dict o un MultiDict de formulario.
+    Solo se actualizan las claves presentes, lo que permite
+    conservar valores que el cliente no envíe.
+    """
+    if not tanqueo:
+        raise ValueError("Tanqueo no encontrado")
+
+    def tiene(clave):
+        return clave in datos
+
+    # --------------------------------------------------------
+    # FECHA
+    # --------------------------------------------------------
+    if tiene("fecha") and _limpiar_texto(datos.get("fecha")):
+        tanqueo.fecha = parsear_fecha(datos.get("fecha"))
+
+    # --------------------------------------------------------
+    # ACTIVO
+    # --------------------------------------------------------
+    activo_anterior = (
+        tanqueo.vehiculo_id,
+        tanqueo.maquinaria_id
+    )
+
+    nuevo_vehiculo = _limpiar_texto(
+        datos.get("vehiculo_id")
+    ) if tiene("vehiculo_id") else None
+
+    nuevo_maquinaria = _limpiar_texto(
+        datos.get("maquinaria_id")
+    ) if tiene("maquinaria_id") else None
+
+    if nuevo_vehiculo or nuevo_maquinaria:
+        vehiculo_id = (
+            int(nuevo_vehiculo)
+            if nuevo_vehiculo
+            else None
+        )
+
+        maquinaria_id = (
+            int(nuevo_maquinaria)
+            if nuevo_maquinaria
+            else None
+        )
+
+        _validar_activo(
+            usuario,
+            vehiculo_id=vehiculo_id,
+            maquinaria_id=maquinaria_id
+        )
+
+        tanqueo.vehiculo_id = vehiculo_id
+        tanqueo.maquinaria_id = maquinaria_id
+
+    cambio_activo = activo_anterior != (
+        tanqueo.vehiculo_id,
+        tanqueo.maquinaria_id
+    )
+
+    # --------------------------------------------------------
+    # GALONES
+    # --------------------------------------------------------
+    if tiene("galones") and _limpiar_texto(datos.get("galones")):
+        galones = convertir_decimal(
+            datos.get("galones"),
+            "galones",
+            permitir_cero=False
+        )
+
+        if galones > Decimal("10000"):
+            raise ValueError(
+                "La cantidad de galones no es válida"
+            )
+
+        tanqueo.galones = galones
+
+    # --------------------------------------------------------
+    # PRECIO / VALOR TOTAL
+    # --------------------------------------------------------
+    if tiene("precio_galon"):
+        tanqueo.precio_galon = convertir_decimal(
+            datos.get("precio_galon"),
+            "precio por galón"
+        )
+
+    if tanqueo.precio_galon is not None:
+        tanqueo.valor_total = (
+            (tanqueo.galones or Decimal("0"))
+            * tanqueo.precio_galon
+        ).quantize(Decimal("0.01"))
+    else:
+        tanqueo.valor_total = None
+
+    # --------------------------------------------------------
+    # COMBUSTIBLE / DATOS GENERALES
+    # --------------------------------------------------------
+    if tiene("tipo_combustible"):
+        tipo_combustible = (
+            str(datos.get("tipo_combustible") or "DIESEL")
+            .strip()
+            .upper()
+        )
+
+        if tipo_combustible not in TIPOS_COMBUSTIBLE:
+            tipo_combustible = "OTRO"
+
+        tanqueo.tipo_combustible = tipo_combustible
+
+    if tiene("estacion"):
+        tanqueo.estacion = _limpiar_texto(
+            datos.get("estacion")
+        )
+
+    if tiene("numero_factura"):
+        tanqueo.numero_factura = _limpiar_texto(
+            datos.get("numero_factura")
+        )
+
+    if tiene("observaciones"):
+        tanqueo.observaciones = _limpiar_texto(
+            datos.get("observaciones")
+        )
+
+    # --------------------------------------------------------
+    # LECTURAS (KM / HORÓMETRO)
+    # --------------------------------------------------------
+    if tanqueo.vehiculo_id:
+        tanqueo.horometro_actual = None
+
+        if tiene("km_actual"):
+            tanqueo.km_actual = convertir_decimal(
+                datos.get("km_actual"),
+                "kilometraje"
+            )
+
+        elif cambio_activo:
+            tanqueo.km_actual = None
+
+    elif tanqueo.maquinaria_id:
+        tanqueo.km_actual = None
+
+        if tiene("horometro_actual"):
+            tanqueo.horometro_actual = convertir_decimal(
+                datos.get("horometro_actual"),
+                "horómetro"
+            )
+
+        elif cambio_activo:
+            tanqueo.horometro_actual = None
+
+    # --------------------------------------------------------
+    # SOPORTE (OPCIONAL AL EDITAR)
+    # --------------------------------------------------------
+    archivo_info = None
+    archivo_anterior = ruta_fisica_archivo(
+        tanqueo.archivo_path
+    )
+
+    if archivo and getattr(archivo, "filename", None):
+        archivo_info = guardar_archivo(
+            archivo,
+            tanqueo.fecha
+        )
+
+        tanqueo.archivo_path = archivo_info["archivo_path"]
+        tanqueo.archivo_nombre = archivo_info["archivo_nombre"]
+        tanqueo.archivo_tipo = archivo_info["archivo_tipo"]
+
+    try:
+        db.session.commit()
+
+    except Exception:
+        db.session.rollback()
+
+        if archivo_info:
+            eliminar_archivo(
+                archivo_info["ruta_fisica"]
+            )
+
+        raise
+
+    if archivo_info and archivo_anterior:
+        eliminar_archivo(archivo_anterior)
+
+    return tanqueo
+
+
+def eliminar_tanqueo(tanqueo):
+    """
+    Elimina el registro y su soporte físico.
+    """
+    if not tanqueo:
+        raise ValueError("Tanqueo no encontrado")
+
+    ruta_fisica = ruta_fisica_archivo(
+        tanqueo.archivo_path
+    )
+
+    db.session.delete(tanqueo)
+    db.session.commit()
+
+    eliminar_archivo(ruta_fisica)
+
+    return True
 
 
 # ============================================================
