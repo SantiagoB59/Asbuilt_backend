@@ -53,6 +53,72 @@ class Rol(db.Model):
 
 
 # ==========================
+# CONSORCIOS
+# ==========================
+class Consorcio(db.Model):
+    __tablename__ = "consorcio"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    nombre = db.Column(
+        db.String(200),
+        nullable=False,
+        unique=True
+    )
+
+    nit = db.Column(db.String(50))
+    direccion = db.Column(db.String(255))
+    ciudad = db.Column(db.String(120))
+    telefono = db.Column(db.String(50))
+    email = db.Column(db.String(150))
+
+    logo_path = db.Column(db.String(500))
+    logo_nombre = db.Column(db.String(255))
+
+    activo = db.Column(db.Boolean, default=True, nullable=False)
+
+    created_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    updated_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota")),
+        onupdate=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "nit": self.nit,
+            "direccion": self.direccion,
+            "ciudad": self.ciudad,
+            "telefono": self.telefono,
+            "email": self.email,
+            "logo_path": self.logo_path,
+            "logo_nombre": self.logo_nombre,
+            "logo_url": (
+                f"/uploads/{self.logo_path}"
+                if self.logo_path
+                else None
+            ),
+            "activo": self.activo,
+            "created_at": (
+                self.created_at.isoformat()
+                if self.created_at
+                else None
+            ),
+            "updated_at": (
+                self.updated_at.isoformat()
+                if self.updated_at
+                else None
+            )
+        }
+
+
+# ==========================
 # USUARIOS
 # ==========================
 class Usuario(db.Model):
@@ -853,7 +919,7 @@ class VehiculoPlanItem(db.Model):
         restante = self.calcular_restante()
 
         if restante is None:
-            return "ACTIVO"
+            return "PROGRAMADO"
 
         if restante <= 0:
             return "VENCIDO"
@@ -863,7 +929,7 @@ class VehiculoPlanItem(db.Model):
         ):
             return "PENDIENTE"
 
-        return "ACTIVO"
+        return "PROGRAMADO"
 
     # ==========================
     # SERIALIZACIÓN
@@ -1562,7 +1628,7 @@ class MaquinariaPlanItem(db.Model):
         restantes = self.calcular_horas_restantes()
 
         if restantes is None:
-            return "ACTIVO"
+            return "PROGRAMADO"
 
         if restantes <= 0:
             return "VENCIDO"
@@ -1570,7 +1636,7 @@ class MaquinariaPlanItem(db.Model):
         if restantes <= (self.alerta_horas or 0):
             return "PENDIENTE"
 
-        return "ACTIVO"
+        return "PROGRAMADO"
 
     # ==========================
     # SERIALIZACIÓN
@@ -2687,6 +2753,13 @@ class Inspeccion(db.Model):
         nullable=False
     )
 
+    consorcio_id = db.Column(
+        db.Integer,
+        db.ForeignKey("consorcio.id"),
+        nullable=True,
+        index=True
+    )
+
     usuario_id = db.Column(
         db.Integer,
         db.ForeignKey("usuarios.id"),
@@ -2837,6 +2910,11 @@ class Inspeccion(db.Model):
         back_populates="inspecciones_preoperacionales"
     )
 
+    consorcio = db.relationship(
+        "Consorcio",
+        backref="inspecciones"
+    )
+
     # =====================================================
     # SERIALIZACIÓN
     # =====================================================
@@ -2850,6 +2928,23 @@ class Inspeccion(db.Model):
             "origen": self.origen,
 
             "plantilla_id": self.plantilla_id,
+
+            "consorcio_id": self.consorcio_id,
+            "consorcio": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_nombre": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_logo": (
+                self.consorcio.logo_path
+                if self.consorcio
+                else None
+            ),
 
             "estado": self.estado,
 
@@ -3759,6 +3854,13 @@ class Tanqueo(db.Model):
         index=True
     )
 
+    consorcio_id = db.Column(
+        db.Integer,
+        db.ForeignKey("consorcio.id"),
+        nullable=True,
+        index=True
+    )
+
     # ========================================================
     # COMBUSTIBLE
     # ========================================================
@@ -3864,6 +3966,11 @@ class Tanqueo(db.Model):
         backref="tanqueos"
     )
 
+    consorcio = db.relationship(
+        "Consorcio",
+        backref="tanqueos"
+    )
+
     validador = db.relationship(
         "Usuario",
         foreign_keys=[validado_por]
@@ -3913,6 +4020,23 @@ class Tanqueo(db.Model):
 
             "vehiculo_id": self.vehiculo_id,
             "maquinaria_id": self.maquinaria_id,
+
+            "consorcio_id": self.consorcio_id,
+            "consorcio": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_nombre": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_logo": (
+                self.consorcio.logo_path
+                if self.consorcio
+                else None
+            ),
 
             "tipo_activo": tipo_activo,
             "activo_id": activo_id,

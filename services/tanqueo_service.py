@@ -12,7 +12,7 @@ import uuid
 from werkzeug.utils import secure_filename
 
 from extensions import db
-from models import Tanqueo, Vehiculo, Maquinaria
+from models import Tanqueo, Vehiculo, Maquinaria, Consorcio
 
 from services.control_diario_service import (
     obtener_usuario,
@@ -53,6 +53,11 @@ TIPOS_COMBUSTIBLE = (
     "ACPM",
     "OTRO"
 )
+
+# Tolerancia estándar para el indicador de rendimiento.
+# Una desviación mayor a +/- 3% frente al promedio del activo
+# se considera anormal.
+TOLERANCIA_RENDIMIENTO = 3.0
 
 
 # ============================================================
@@ -99,6 +104,28 @@ def convertir_decimal(valor, campo, permitir_cero=True):
         )
 
     return numero
+
+
+def _validar_consorcio(consorcio_id):
+    """
+    Normaliza y valida el consorcio asociado al tanqueo.
+    """
+    if consorcio_id is None or str(consorcio_id).strip() == "":
+        return None
+
+    try:
+        consorcio_id = int(consorcio_id)
+    except (TypeError, ValueError):
+        raise ValueError("El consorcio seleccionado no es válido")
+
+    consorcio = Consorcio.query.get(consorcio_id)
+
+    if not consorcio:
+        raise ValueError(
+            "El consorcio seleccionado no existe"
+        )
+
+    return consorcio.id
 
 
 def parsear_fecha(valor):
@@ -229,6 +256,7 @@ def crear_tanqueo(
     galones,
     vehiculo_id=None,
     maquinaria_id=None,
+    consorcio_id=None,
     precio_galon=None,
     tipo_combustible="DIESEL",
     estacion=None,
@@ -288,6 +316,11 @@ def crear_tanqueo(
             raise ValueError(
                 "El activo seleccionado no está asignado a este operador"
             )
+
+    # --------------------------------------------------------
+    # CONSORCIO
+    # --------------------------------------------------------
+    consorcio_id = _validar_consorcio(consorcio_id)
 
     # --------------------------------------------------------
     # VALORES
@@ -366,6 +399,7 @@ def crear_tanqueo(
         usuario_id=usuario_id,
         vehiculo_id=vehiculo_id,
         maquinaria_id=maquinaria_id,
+        consorcio_id=consorcio_id,
         tipo_combustible=tipo_combustible,
         galones=galones,
         precio_galon=precio_galon,
@@ -565,6 +599,14 @@ def actualizar_tanqueo(tanqueo, usuario, datos, archivo=None):
         tanqueo.valor_total = None
 
     # --------------------------------------------------------
+    # CONSORCIO
+    # --------------------------------------------------------
+    if tiene("consorcio_id"):
+        tanqueo.consorcio_id = _validar_consorcio(
+            datos.get("consorcio_id")
+        )
+
+    # --------------------------------------------------------
     # COMBUSTIBLE / DATOS GENERALES
     # --------------------------------------------------------
     if tiene("tipo_combustible"):
@@ -741,6 +783,7 @@ def _aplicar_filtros(
     usuario_id=None,
     vehiculo_id=None,
     maquinaria_id=None,
+    consorcio_id=None,
     estado=None
 ):
     if fecha_desde:
@@ -766,6 +809,11 @@ def _aplicar_filtros(
     if maquinaria_id:
         query = query.filter(
             Tanqueo.maquinaria_id == int(maquinaria_id)
+        )
+
+    if consorcio_id:
+        query = query.filter(
+            Tanqueo.consorcio_id == int(consorcio_id)
         )
 
     if estado:
@@ -805,6 +853,7 @@ def obtener_tanqueos_admin(
     usuario_id=None,
     vehiculo_id=None,
     maquinaria_id=None,
+    consorcio_id=None,
     estado=None
 ):
     query = _aplicar_filtros(
@@ -814,6 +863,7 @@ def obtener_tanqueos_admin(
         usuario_id=usuario_id,
         vehiculo_id=vehiculo_id,
         maquinaria_id=maquinaria_id,
+        consorcio_id=consorcio_id,
         estado=estado
     )
 
@@ -874,7 +924,8 @@ def calcular_metricas(
     fecha_hasta=None,
     usuario_id=None,
     vehiculo_id=None,
-    maquinaria_id=None
+    maquinaria_id=None,
+    consorcio_id=None
 ):
     """
     Construye métricas reales a partir de los tanqueos.
@@ -895,7 +946,8 @@ def calcular_metricas(
         fecha_hasta=fecha_hasta,
         usuario_id=usuario_id,
         vehiculo_id=vehiculo_id,
-        maquinaria_id=maquinaria_id
+        maquinaria_id=maquinaria_id,
+        consorcio_id=consorcio_id
     )
 
     tanqueos = query.order_by(
@@ -967,6 +1019,7 @@ def calcular_metricas(
 
         recorrido = Decimal("0")
         galones_usados = Decimal("0")
+        rendimientos_segmento = []
 
         # Solo se puede medir consumo entre dos lecturas distintas.
         for anterior, actual in zip(
@@ -997,9 +1050,22 @@ def calcular_metricas(
                 continue
 
             recorrido += delta
-            galones_usados += (
+
+            galones_segmento = (
                 actual.galones or Decimal("0")
             )
+
+            galones_usados += galones_segmento
+
+            rendimiento_segmento = _seguro_dividir(
+                delta,
+                galones_segmento
+            )
+
+            if rendimiento_segmento is not None:
+                rendimientos_segmento.append(
+                    rendimiento_segmento
+                )
 
         rendimiento = _seguro_dividir(
             recorrido,
@@ -1010,6 +1076,58 @@ def calcular_metricas(
             costo_activo,
             recorrido
         )
+
+        # ----------------------------------------------------
+        # INDICADOR DE RENDIMIENTO
+        #
+        # Se compara el rendimiento del último tramo contra la
+        # referencia histórica del activo. Si la desviación
+        # absoluta supera la tolerancia (+/- 3%), se marca
+        # como anormal.
+        # ----------------------------------------------------
+
+        rendimiento_actual = (
+            rendimientos_segmento[-1]
+            if rendimientos_segmento
+            else None
+        )
+
+        if len(rendimientos_segmento) > 1:
+            referencia = sum(
+                rendimientos_segmento[:-1]
+            ) / len(rendimientos_segmento[:-1])
+        elif rendimientos_segmento:
+            referencia = rendimientos_segmento[0]
+        else:
+            referencia = None
+
+        desviacion = None
+        estado_rendimiento = "SIN_DATOS"
+        alerta_rendimiento = False
+
+        if (
+            rendimiento_actual is not None
+            and referencia
+            and referencia > 0
+        ):
+            desviacion = round(
+                (
+                    (rendimiento_actual - referencia)
+                    / referencia
+                ) * 100,
+                2
+            )
+
+            if abs(desviacion) > TOLERANCIA_RENDIMIENTO:
+                alerta_rendimiento = True
+
+                estado_rendimiento = (
+                    "ANORMAL_ALTO"
+                    if desviacion > 0
+                    else "ANORMAL_BAJO"
+                )
+            else:
+                estado_rendimiento = "NORMAL"
 
         por_activo.append({
             "tipo_activo": grupo["tipo_activo"],
@@ -1022,6 +1140,16 @@ def calcular_metricas(
             "recorrido": _numero(recorrido),
             "galones_usados": _numero(galones_usados),
             "rendimiento": rendimiento,
+            "rendimiento_actual": rendimiento_actual,
+            "rendimiento_referencia": (
+                round(referencia, 2)
+                if referencia is not None
+                else None
+            ),
+            "desviacion_porcentual": desviacion,
+            "tolerancia_porcentaje": TOLERANCIA_RENDIMIENTO,
+            "estado_rendimiento": estado_rendimiento,
+            "alerta_rendimiento": alerta_rendimiento,
             "costo_por_unidad": costo_unidad,
             "promedio_galones": _seguro_dividir(
                 galones_activo,
@@ -1139,6 +1267,12 @@ def calcular_metricas(
         mejor = ordenados[0]
         peor = ordenados[-1]
 
+    alertas_rendimiento = [
+        activo
+        for activo in por_activo
+        if activo["alerta_rendimiento"]
+    ]
+
     return {
         "resumen": {
             "tanqueos": total_tanqueos,
@@ -1157,8 +1291,12 @@ def calcular_metricas(
             "precio_galon_promedio": _seguro_dividir(
                 total_costo,
                 total_galones
-            )
+            ),
+            "alertas_rendimiento": len(alertas_rendimiento),
+            "tolerancia_rendimiento": TOLERANCIA_RENDIMIENTO
         },
+        "tolerancia_rendimiento": TOLERANCIA_RENDIMIENTO,
+        "alertas_rendimiento": alertas_rendimiento,
         "por_activo": por_activo,
         "por_mes": por_mes,
         "por_operador": por_operador,

@@ -319,7 +319,8 @@ def iniciar_inspeccion():
         inspeccion = InspeccionService.iniciar_inspeccion(
             usuario_id,
             tipo_activo=data.get("tipo_activo"),
-            activo_id=data.get("activo_id")
+            activo_id=data.get("activo_id"),
+            consorcio_id=data.get("consorcio_id")
         )
 
         return jsonify({

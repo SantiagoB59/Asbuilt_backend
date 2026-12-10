@@ -93,6 +93,7 @@ def crear():
             galones=request.form.get("galones"),
             vehiculo_id=request.form.get("vehiculo_id"),
             maquinaria_id=request.form.get("maquinaria_id"),
+            consorcio_id=request.form.get("consorcio_id"),
             precio_galon=request.form.get("precio_galon"),
             tipo_combustible=request.form.get(
                 "tipo_combustible",
@@ -204,6 +205,7 @@ def listar():
             usuario_id=request.args.get("usuario_id"),
             vehiculo_id=request.args.get("vehiculo_id"),
             maquinaria_id=request.args.get("maquinaria_id"),
+            consorcio_id=request.args.get("consorcio_id"),
             estado=request.args.get("estado")
         )
 
@@ -242,7 +244,8 @@ def metricas():
             fecha_hasta=request.args.get("fecha_hasta"),
             usuario_id=request.args.get("usuario_id"),
             vehiculo_id=request.args.get("vehiculo_id"),
-            maquinaria_id=request.args.get("maquinaria_id")
+            maquinaria_id=request.args.get("maquinaria_id"),
+            consorcio_id=request.args.get("consorcio_id")
         )
 
         return jsonify(datos), 200
