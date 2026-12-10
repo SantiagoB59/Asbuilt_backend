@@ -288,6 +288,12 @@ class Vehiculo(db.Model):
         default=True
     )
 
+    sistema_activo = db.Column(
+        db.Boolean,
+        default=True,
+        nullable=False
+    )
+
     # ==========================
     # 📅 FECHAS
     # ==========================
@@ -495,6 +501,11 @@ class Vehiculo(db.Model):
             "notas": self.notas,
 
             "activo": self.activo,
+            "sistema_activo": (
+                self.sistema_activo
+                if self.sistema_activo is not None
+                else True
+            ),
 
             # ==========================
             # 📅 FECHAS
@@ -1383,6 +1394,11 @@ class Maquinaria(db.Model):
     notas = db.Column(db.Text)
     foto_url = db.Column(db.String(255))
     activo = db.Column(db.Boolean, default=True)
+    sistema_activo = db.Column(
+        db.Boolean,
+        default=True,
+        nullable=False
+    )
     tarjeta_registro = db.Column(db.String(255))
     ficha_tecnica = db.Column(db.String(255))
 
@@ -1433,6 +1449,11 @@ class Maquinaria(db.Model):
             "linea": self.linea,
             "foto_url": self.foto_url,
             "activo": self.activo,
+            "sistema_activo": (
+                self.sistema_activo
+                if self.sistema_activo is not None
+                else True
+            ),
             "tarjeta_registro": self.tarjeta_registro,
             "ficha_tecnica": self.ficha_tecnica,
             "created_at": str(self.created_at)

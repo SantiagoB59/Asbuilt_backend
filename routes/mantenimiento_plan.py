@@ -61,6 +61,26 @@ def crear_plan_vehiculo(vehiculo_id):
         ) == 'CR'
     )
 
+    if es_correctivo:
+        try:
+            ultimo_km = int(float(
+                data.get('kilometraje_realizado')
+                or vehiculo.km_actual
+                or 0
+            ))
+        except (TypeError, ValueError):
+            ultimo_km = vehiculo.km_actual or 0
+
+        try:
+            ultima_fecha = date.fromisoformat(
+                str(data.get('fecha_realizado'))[:10]
+            )
+        except (TypeError, ValueError):
+            ultima_fecha = date.today()
+    else:
+        ultimo_km = vehiculo.km_actual or 0
+        ultima_fecha = date.today()
+
     vpi = VehiculoPlanItem(
 
         vehiculo_id=vehiculo.id,
@@ -88,14 +108,8 @@ def crear_plan_vehiculo(vehiculo_id):
             )
         ),
 
-        ultimo_km=(
-            0 if es_correctivo
-            else (vehiculo.km_actual or 0)
-        ),
-        ultima_fecha=(
-            None if es_correctivo
-            else date.today()
-        ),
+        ultimo_km=ultimo_km,
+        ultima_fecha=ultima_fecha,
 
         activo=True
     )
@@ -355,6 +369,28 @@ def actualizar_plan(id):
 
         if 'alerta_valor' in data:
             vpi.alerta_valor = data.get('alerta_valor')
+
+        if (
+            'kilometraje_realizado' in data
+            or 'ultimo_km' in data
+        ):
+            valor = data.get(
+                'kilometraje_realizado',
+                data.get('ultimo_km')
+            )
+
+            try:
+                vpi.ultimo_km = int(float(valor))
+            except (TypeError, ValueError):
+                pass
+
+        if data.get('fecha_realizado'):
+            try:
+                vpi.ultima_fecha = date.fromisoformat(
+                    str(data.get('fecha_realizado'))[:10]
+                )
+            except (TypeError, ValueError):
+                pass
 
     db.session.commit()
 

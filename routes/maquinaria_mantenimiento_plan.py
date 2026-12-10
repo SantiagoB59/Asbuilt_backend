@@ -57,6 +57,26 @@ def crear_plan(maquinaria_id):
             "error": "frecuencia_horas es requerida"
         }), 400
 
+    if es_correctivo:
+        try:
+            ultima_horas = float(
+                data.get('horometro_realizado')
+                or maquinaria.horometro_actual
+                or 0
+            )
+        except (TypeError, ValueError):
+            ultima_horas = maquinaria.horometro_actual or 0
+
+        try:
+            ultima_fecha = date.fromisoformat(
+                str(data.get('fecha_realizado'))[:10]
+            )
+        except (TypeError, ValueError):
+            ultima_fecha = date.today()
+    else:
+        ultima_horas = horometro_base
+        ultima_fecha = date.today()
+
     mpi = MaquinariaPlanItem(
         maquinaria_id=maquinaria.id,
 
@@ -74,9 +94,9 @@ def crear_plan(maquinaria_id):
 
         horas_base=horometro_base,
 
-        ultima_horas=horometro_base,
+        ultima_horas=ultima_horas,
 
-        ultima_fecha=date.today(),
+        ultima_fecha=ultima_fecha,
 
         activo=True
     )
@@ -402,6 +422,28 @@ def actualizar_plan(id):
 
         if 'alerta_horas' in data:
             mpi.alerta_horas = data.get('alerta_horas')
+
+        if (
+            'horometro_realizado' in data
+            or 'ultima_horas' in data
+        ):
+            valor = data.get(
+                'horometro_realizado',
+                data.get('ultima_horas')
+            )
+
+            try:
+                mpi.ultima_horas = float(valor)
+            except (TypeError, ValueError):
+                pass
+
+        if data.get('fecha_realizado'):
+            try:
+                mpi.ultima_fecha = date.fromisoformat(
+                    str(data.get('fecha_realizado'))[:10]
+                )
+            except (TypeError, ValueError):
+                pass
 
     db.session.commit()
 
