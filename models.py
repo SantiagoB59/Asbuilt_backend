@@ -185,7 +185,12 @@ class TipoVehiculo(db.Model):
     codigo = db.Column(db.String(20))
     es_automotor = db.Column(db.Boolean, nullable=False, default=True)
     def to_dict(self):
-        return {"id": self.id, "nombre": self.nombre}
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "codigo": self.codigo,
+            "es_automotor": self.es_automotor
+        }
 
 
 # ==========================
@@ -373,21 +378,35 @@ class Vehiculo(db.Model):
         parametrización.
         """
 
+        km_actual = self.km_actual or 0
+
         if self.km_gps is None:
-            return self.km_actual or 0
+            return km_actual
 
         if self.km_gps_inicial is None:
-            return self.km_actual or 0
+            return km_actual
 
         if self.km_base_control is None:
-            return self.km_actual or 0
+            return km_actual
 
-        recorrido = self.km_gps - self.km_gps_inicial
-
-        return int(
-            self.km_base_control +
-            recorrido
+        recorrido = (
+            (self.km_gps or 0)
+            - (self.km_gps_inicial or 0)
         )
+
+        # Si el GPS todavía no tiene avance, no debe borrar el
+        # kilometraje registrado en el preoperacional o en tanqueo.
+        if recorrido <= 0:
+            return km_actual
+
+        km_gps_estimado = int(
+            (self.km_base_control or 0)
+            + recorrido
+        )
+
+        # El kilometraje del activo nunca debe disminuir: se toma
+        # el mayor entre la lectura manual/preoperacional y el GPS.
+        return max(km_actual, km_gps_estimado)
 
     @property
     def km_total(self):
@@ -416,6 +435,10 @@ class Vehiculo(db.Model):
 
             "tipo_vehiculo":
                 self.tipo_vehiculo.nombre
+                if self.tipo_vehiculo else None,
+
+            "es_automotor":
+                self.tipo_vehiculo.es_automotor
                 if self.tipo_vehiculo else None,
 
             # ==========================
@@ -839,19 +862,33 @@ class VehiculoPlanItem(db.Model):
             else 0
         )
 
-    # Remolques
+        # Remolques / no automotores
+        #
+        # `km_actual` ya es el kilometraje acumulado del remolque.
+        # Antes se le sumaban otra vez todos los viajes, lo que
+        # duplicaba el recorrido cuando el viaje también actualizaba
+        # `km_actual`. Se toma el mayor valor entre el acumulado y
+        # la suma histórica de viajes para conservar datos viejos.
         if (
             vehiculo.tipo_vehiculo
             and not vehiculo.tipo_vehiculo.es_automotor
         ):
 
+            km_actual = vehiculo.km_actual or 0
+
             viajes = Viaje.query.filter(
                 Viaje.remolque_id == vehiculo.id
             ).all()
 
-            km_total += sum(
+            km_viajes = sum(
                 v.km_recorrido or 0
                 for v in viajes
+            )
+
+            km_total = max(
+                km_actual,
+                km_viajes,
+                km_total
             )
 
         return km_total
@@ -2072,6 +2109,195 @@ class Viaje(db.Model):
                 self.created_at.isoformat()
                 if self.created_at else None
             )
+        }
+
+
+class AsociacionVehiculo(db.Model):
+    """
+    Asocia un vehículo automotor (cabezote/tractomula) con un
+    vehículo no automotor (remolque, tanque, cama alta, etc.).
+
+    Mientras la asociación está activa, el kilometraje registrado
+    en el preoperacional del cabezote se acumula en el vehículo
+    no automotor. Así el remolque también avanza para sus planes
+    de mantenimiento.
+    """
+
+    __tablename__ = "asociaciones_vehiculos"
+
+    id = db.Column(
+        db.Integer,
+        primary_key=True
+    )
+
+    cabezote_id = db.Column(
+        db.Integer,
+        db.ForeignKey("vehiculos.id"),
+        nullable=False,
+        index=True
+    )
+
+    no_automotor_id = db.Column(
+        db.Integer,
+        db.ForeignKey("vehiculos.id"),
+        nullable=False,
+        index=True
+    )
+
+    activo = db.Column(
+        db.Boolean,
+        default=True,
+        nullable=False,
+        index=True
+    )
+
+    fecha_inicio = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(
+            ZoneInfo("America/Bogota")
+        ),
+        nullable=False
+    )
+
+    fecha_fin = db.Column(
+        db.DateTime,
+        nullable=True
+    )
+
+    usuario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+
+    lugar = db.Column(
+        db.String(150),
+        nullable=True
+    )
+
+    observaciones = db.Column(
+        db.Text,
+        nullable=True
+    )
+
+    # Lectura del cabezote al momento de asociar.
+    km_cabezote_inicial = db.Column(
+        db.Float,
+        default=0
+    )
+
+    # Última lectura del cabezote que ya fue trasladada.
+    ultima_lectura_cabezote = db.Column(
+        db.Float,
+        nullable=True
+    )
+
+    # Kilometraje que tenía el no automotor al asociarse.
+    km_no_automotor_inicial = db.Column(
+        db.Float,
+        default=0
+    )
+
+    # Distancia acumulada durante esta asociación.
+    km_acumulados = db.Column(
+        db.Float,
+        default=0
+    )
+
+    updated_at = db.Column(
+        db.DateTime,
+        onupdate=lambda: datetime.now(
+            ZoneInfo("America/Bogota")
+        )
+    )
+
+    cabezote = db.relationship(
+        "Vehiculo",
+        foreign_keys=[cabezote_id],
+        backref="asociaciones_como_cabezote"
+    )
+
+    no_automotor = db.relationship(
+        "Vehiculo",
+        foreign_keys=[no_automotor_id],
+        backref="asociaciones_como_no_automotor"
+    )
+
+    usuario = db.relationship(
+        "Usuario",
+        foreign_keys=[usuario_id]
+    )
+
+    def to_dict(self):
+
+        cabezote = self.cabezote
+        no_automotor = self.no_automotor
+
+        return {
+            "id": self.id,
+
+            "cabezote_id": self.cabezote_id,
+            "no_automotor_id": self.no_automotor_id,
+
+            "cabezote_placa": (
+                cabezote.placa
+                if cabezote else None
+            ),
+            "cabezote_tipo": (
+                cabezote.tipo_vehiculo.nombre
+                if cabezote and cabezote.tipo_vehiculo
+                else None
+            ),
+
+            "cabezote_km_actual": (
+                cabezote.km_actual
+                if cabezote else None
+            ),
+
+            "cabezote_km_estimado": (
+                cabezote.km_estimado
+                if cabezote else None
+            ),
+
+            "no_automotor_placa": (
+                no_automotor.placa
+                if no_automotor else None
+            ),
+            "no_automotor_tipo": (
+                no_automotor.tipo_vehiculo.nombre
+                if no_automotor and no_automotor.tipo_vehiculo
+                else None
+            ),
+
+            "no_automotor_km_actual": (
+                no_automotor.km_actual
+                if no_automotor else None
+            ),
+
+            "activo": self.activo,
+
+            "fecha_inicio": (
+                self.fecha_inicio.isoformat()
+                if self.fecha_inicio else None
+            ),
+            "fecha_fin": (
+                self.fecha_fin.isoformat()
+                if self.fecha_fin else None
+            ),
+
+            "usuario_id": self.usuario_id,
+            "usuario": (
+                self.usuario.nombre
+                if self.usuario else None
+            ),
+
+            "lugar": self.lugar,
+            "observaciones": self.observaciones,
+
+            "km_cabezote_inicial": self.km_cabezote_inicial,
+            "ultima_lectura_cabezote": self.ultima_lectura_cabezote,
+            "km_no_automotor_inicial": self.km_no_automotor_inicial,
+            "km_acumulados": self.km_acumulados
         }
 
 
