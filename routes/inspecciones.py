@@ -286,6 +286,17 @@ def mi_plantilla():
             # PLANTILLA
             # -------------------------------------------------
 
+            "tipo_medicion": (
+                "HOROMETRO"
+                if activo["tipo"] == "MAQUINARIA"
+                else (
+                    "KILOMETRAJE"
+                    if activo["tipo"] == "VEHICULO"
+                    and plantilla.tipo_medicion != "NINGUNO"
+                    else plantilla.tipo_medicion
+                )
+            ),
+
             "plantilla": plantilla.to_dict(),
 
             # -------------------------------------------------

@@ -23,9 +23,17 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from utils.auth import proteger_blueprint_por_roles
+
 datetime.now(ZoneInfo("America/Bogota"))
 
 mantenimientos_bp = Blueprint('mantenimientos', __name__)
+
+proteger_blueprint_por_roles(
+    mantenimientos_bp,
+    ("admin", "administrador", "supervisor", "mecanico"),
+    "Los operadores no pueden registrar ni administrar mantenimientos."
+)
 
 # ==========================
 # CONFIG

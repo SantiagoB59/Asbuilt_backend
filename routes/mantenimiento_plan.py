@@ -10,9 +10,17 @@ from models import (
 
 from datetime import date
 
+from utils.auth import proteger_blueprint_por_roles
+
 mantenimiento_plan_bp = Blueprint(
     'mantenimiento_plan',
     __name__
+)
+
+proteger_blueprint_por_roles(
+    mantenimiento_plan_bp,
+    ("admin", "administrador", "supervisor", "mecanico"),
+    "Los operadores no pueden administrar planes de mantenimiento."
 )
 
 # =========================================

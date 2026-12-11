@@ -10,9 +10,18 @@ from models import (
 )
 
 
+from utils.auth import proteger_blueprint_por_roles
+
+
 plan_items_bp = Blueprint(
     'plan_items',
     __name__
+)
+
+proteger_blueprint_por_roles(
+    plan_items_bp,
+    ("admin", "administrador", "supervisor", "mecanico"),
+    "Los operadores no pueden administrar el catálogo de mantenimientos."
 )
 
 

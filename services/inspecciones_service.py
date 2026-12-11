@@ -313,6 +313,36 @@ class InspeccionService:
         return None
 
     @staticmethod
+    def obtener_tipo_medicion(inspeccion):
+        """
+        Define si la lectura corresponde a kilometraje u horómetro
+        según el activo real de la inspección.
+
+        - Maquinaria: siempre horómetro.
+        - Vehículo: kilometraje, salvo que la plantilla indique NINGUNO.
+        """
+
+        if not inspeccion:
+            return "NINGUNO"
+
+        tipo_plantilla = (
+            str(inspeccion.plantilla.tipo_medicion or "NINGUNO").upper()
+            if inspeccion.plantilla
+            else "NINGUNO"
+        )
+
+        if inspeccion.maquinaria_id:
+            return "HOROMETRO"
+
+        if inspeccion.vehiculo_id:
+            if tipo_plantilla == "NINGUNO":
+                return "NINGUNO"
+
+            return "KILOMETRAJE"
+
+        return tipo_plantilla
+
+    @staticmethod
     def obtener_plantilla(tipo_activo, tipo_id):
 
         print("\n================ OBTENER PLANTILLA ================")
@@ -1063,7 +1093,7 @@ class InspeccionService:
 
         errores = []
 
-        tipo_medicion = inspeccion.plantilla.tipo_medicion
+        tipo_medicion = InspeccionService.obtener_tipo_medicion(inspeccion)
 
         # No requiere kilometraje ni horómetro
         if tipo_medicion == "NINGUNO":
@@ -1149,7 +1179,7 @@ class InspeccionService:
         if inspeccion.estado != "EN_PROCESO":
             raise Exception("La inspección ya no permite modificar la lectura inicial.")
 
-        tipo_medicion = inspeccion.plantilla.tipo_medicion
+        tipo_medicion = InspeccionService.obtener_tipo_medicion(inspeccion)
 
         if tipo_medicion == "NINGUNO":
             raise Exception(
@@ -1211,7 +1241,7 @@ class InspeccionService:
         if not firma:
             raise Exception("Debe realizar la firma antes de finalizar.")
 
-        tipo_medicion = inspeccion.plantilla.tipo_medicion
+        tipo_medicion = InspeccionService.obtener_tipo_medicion(inspeccion)
 
         # =====================================================
         # LECTURA FINAL
@@ -1348,7 +1378,7 @@ class InspeccionService:
 
         errores = []
 
-        tipo_medicion = inspeccion.plantilla.tipo_medicion
+        tipo_medicion = InspeccionService.obtener_tipo_medicion(inspeccion)
 
         # =====================================================
         # NO REQUIERE MEDICIÓN
@@ -3450,9 +3480,9 @@ class InspeccionService:
         # LECTURAS DEL ACTIVO
         # =========================================================
 
-        tipo_medicion = texto(
-            inspeccion.plantilla.tipo_medicion if inspeccion.plantilla else ""
-        ).upper()
+        tipo_medicion = InspeccionService.obtener_tipo_medicion(
+            inspeccion
+        )
 
         tiene_lecturas = (
             inspeccion.contador_inicial is not None
